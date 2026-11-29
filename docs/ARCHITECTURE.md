@@ -133,7 +133,7 @@ Modülün başındaki docstring algoritmanın ayrıntılı tanımıdır; burada 
 - Kalkış ve varış yerleri `AirportDB` ile havalimanı listesine çözülür (havalimanı kodu, şehir, metro grubu veya ülke).
 - **Kendi havalimanları:** yerin kendi havalimanları.
 - **Yan yol adayları:** kendi havalimanlarından kara yoluyla ulaşılabilen havalimanları (`ground_reachable`). Ada havalimanları `FALLBACK_ISLAND_AIRPORTS` ile sınırlıdır.
-  - Düşük maliyetli hub (`LCC_HUBS`, 27 havalimanı) veya arama kaydında geçmişi olan havalimanı olmalıdır.
+  - Düşük maliyetli hub (`LCC_HUBS`, 28 havalimanı) veya arama kaydında geçmişi olan havalimanı olmalıdır.
   - Düz çizgi mesafesi yarıçap içinde ve yol mesafesi (`ground_distance_km`) yarıçapın 1,3 katını aşmamalıdır. LCC hub'ları en fazla 450 km yol mesafesine kadar kullanılabilir.
   - Puan: kendi havalimanı +10; büyük +3, orta +1; yakın LCC +4 (uzaksa +1); geçmiş +1; eksi yol km / 100. Kendi havalimanları en fazla 6, kalkış tarafı 4, varış tarafı 5 aday tutulur.
 - **Hub'lar:** LCC hub'ları arasından, sapma oranı `(d(A,H)+d(H,B))/d(A,B)` en fazla 1,6 olanlar; en iyi 4 tanesi.
@@ -147,13 +147,17 @@ Her yeni `search_flights` çağrısı bütçeden düşer. Önbellekten dönen so
 | C2 | kendi havalimanı → LCC hedef yan yol | ara durak ≥ 1 | ≤ %40 (ilk geçiş) |
 | C3 | LCC kalkış yan yolu → kendi hedef havalimanı | ara durak ≥ 1 | ≤ %15 |
 | C4 | diğer yan yol çiftleri (en az bir ucu kendi değil) | ara durak ≥ 1 (tek uç yan yol); ≥ 2 (iki uç da yan yol) | ≤ %15 |
-| C5 | hub zincirleri: A→H ve H→B; kara + hub; hub→hub | ara durak ≥ 1 / 2 / 3 | kalanın tamamı (en az %30) |
+| C4b | uzak yan yol: bir uca en fazla 650 km yol mesafesindeki, kara bağlantısı bilinen LCC veya büyük havalimanları | ara durak ≥ 1 | ≤ %10 |
+| C5 | hub zincirleri: A→H ve H→B; kara + hub; hub→hub | ara durak ≥ 1 / 2 / 3 | kalanın tamamı (en az %20) |
 
 - Politika: C1 hiç kısıtlanmaz. İlk geçişte C2–C4 kendi payları kadar harcar; C5 kalanı kullanır. İkinci geçiş, C2–C4'ten artanları aynı sırayla arar. Üçüncü geçiş yalnızca bütçe kaldıysa "ertesi gün ikinci uçuş" aramalarını yapar.
 - Her kategori içinde, SearchLog'da geçmiş en ucuz fiyatı bilinen çiftler önce gelir. Tarihler round-robin ile dönüşümlü dağıtılır.
 - Bütçe dolunca `budget_exhausted=True` ve `BUDGET_WARNING` eklenir.
+- Takvim budaması: bir rotanın o günkü Google takvim fiyatı, şimdiye kadarki en iyi seçenek puanının 1,3 katını (`CALENDAR_PRUNE_MARGIN`) aşıyorsa o uçuş araması yapılmaz (C1'de uygulanmaz). Atlanan aramalar `pruned_searches` içinde sayılır.
+- Yakın ama hacimsiz havalimanları (`side_extra`) ve ara durak yan havalimanları (`via_side`) yalnızca diğer kategorilerden sonra, artan bütçeyle aranır.
 
 ### 4.3 Zincir araması (DFS)
+Adı DFS olarak kalsa da `dfs()` en iyi önce (öncelik kuyruğu, `heapq`) çalışır: kuyruğun anahtarı bilinen bacak fiyatları ile süre × zaman değerinin toplamıdır, yani nihai puanın alt sınırıdır. Bu yüzden sınıra ulaşıldığında görülen zincirler en iyi olanlardır.
 Durum: konum (şehir veya havalimanı), zaman, bacaklar. Kurallar:
 - **Şehirden uçuşa:** transfer (şehir → havalimanı) süresi + 120 dk. Zincir başlangıçta ise transfer geriye doğru planlanır (en geç kalkış).
 - **Uçuştan sonra:** havalimanı → şehir transferi, ardından kara bacağı en az transfer + 30 dk sonra kalkar.
@@ -359,7 +363,8 @@ Konum: `TRAVELPLAN_DB` veya eski JSON yolunun bulunduğu klasördeki `travelplan
 - `fx`: EUR/TRY kuru, kaynağı (`env`, `live`, `last-known`, `default`) ve canlı olup olmadığı.
 - `watches`: aktif ve toplam takip sayısı.
 - `search_log.recent`: son 10 arama.
-- `resources`: tarayıcı çalışıyor mu, aktif sayfa sayısı, üst sınır, son aramadan beri sayı, süreç belleği (Windows).
+- `resources`: tarayıcı çalışıyor mu, aktif sayfa sayısı, üst sınır, son aramadan beri sayı, süreç belleği (Windows'ta `GetProcessMemoryInfo`, diğer sistemlerde `ps`).
+- `ground_sources`: kara yolu kaynaklarının sağlığı.
 
 Kur kaynağı zinciri (`fx.get_eur_try_rate`): `TRAVELPLAN_EUR_TRY` → canlı (12 saat önbellek; Frankfurter, sonra open.er-api.com) → son bilinen canlı değer (`last-known`) → sabit 54. Başarısız yenileme 10 dk tekrar denenmez. Fonksiyon hata fırlatmaz.
 
@@ -373,6 +378,7 @@ Kur kaynağı zinciri (`fx.get_eur_try_rate`): `TRAVELPLAN_EUR_TRY` → canlı (
   - `/ara`: doğrudan uçuşlar (`google_flights_provider.search_flights`) ve çok modlu yönlendirici (`multimodal_router.search_multimodal`).
   - `/gezi`: rota motoru (`trip_planner.plan_trip`); `durak`, `bütçe`, `esnek`, `dönüş`, `bagajsız/valiz`, `üzerinden` ve `en geç` seçenekleri ayrıştırılır.
   - `/takip`: son `/ara` veya `/gezi` sorgusunu kullanarak kurallı takip oluşturur (`_last_queries` bellekte; yeniden başlatmada kaybolur).
+  - `/tur`: tur keşfi (`tour_explore.explore_tour`).
   - `/liste`, `/sil <no>`, `/durum`, `/yardim`.
 - Arama sırasında `_search_lock` tutulur; ikinci bir arama "meşgul" yanıtı alır (`is_busy`).
 - Yanıtlar HTML olarak gönderilir; dinamik alanlar kaçırılır ve en fazla 80 karakterle sınırlanır. Mesaj 3.900 karakterde kesilir.
@@ -396,7 +402,7 @@ Bu yollar hâlâ çalışır ve testleri vardır; yeni geliştirme için kullan�
 ## 13. Eşzamanlılık, güvenlik ve hata toleransı
 
 - **Sunucu:** `ThreadingHTTPServer`; her istek kendi iş parçacığında. `daemon_threads=True`.
-- **Host ve Origin:** GET ve POST'ta `Host` yalnızca `localhost`, `127.0.0.1` veya `TRAVELPLAN_HOST` olmalıdır (DNS rebinding). POST'ta `Origin` yoksa (aynı kaynak veya curl) veya localhost:PORT ise kabul edilir.
+- **Host ve Origin:** GET ve POST'ta `Host` yalnızca `localhost`, `127.0.0.1`, `TRAVELPLAN_HOST` veya `TRAVELPLAN_ALLOWED_HOSTS` içindeki bir ad olmalıdır (DNS rebinding). POST'ta `Origin` yoksa (aynı kaynak veya curl) ya da bu adlardan biri ve sunucunun portuysa kabul edilir.
 - **Statik dosyalar:** yalnızca `STATIC_FILES` içindeki beş yol sunulur. Dizin geçişi yapılamaz.
 - **Gövde:** en fazla 1 MB, JSON nesnesi olmalıdır.
 - **Hata toleransı:** kaynak hataları (`find_ground`, uçuş araması, kur) çağıranı düşürmez. Her kaynak `None` veya boş liste döner ve bir uyarı eklenir.
@@ -412,7 +418,8 @@ Bu yollar hâlâ çalışır ve testleri vardır; yeni geliştirme için kullan�
 - `tests/conftest.py`: oturum başında `TRAVELPLAN_DB`, `TRAVELPLAN_SEARCH_LOG` geçici dizine yönlendirilir ve `TRAVELPLAN_NO_MIGRATE=1` ayarlanır. Her test kendi `travelplan.db` dosyasını kullanır (autouse fixture). Bu sayede `server_v2`'nin import sırasında oluşturduğu bileşenler gerçek veriye dokunmaz.
 - Ağ çağrıları: Google Flights, RegioJet, FlixBus ve kur çağrıları stub'lanır (`mock.patch`). `tests/fixtures/` altında kayıtlı yanıtlar (Google kart JSON'ları, RegioJet ve FlixBus örnekleri, kur verisi) kullanılır.
 - Örnek testler: `test_route_engine*.py` (motor kuralları, bütçe, DFS), `test_trip_planner.py`, `test_server_*.py` (HTTP doğrulama, güvenlik), `test_storage.py` (göç ve eşzamanlılık), `test_telegram_bot.py`, `test_daemon_filters.py`, `test_google_flights_health.py`, `test_resource_limits.py`, `test_city_centres_data.py` (veri dosyası), `test_unittest_isolation.py` (unittest izolasyonu).
-- CI: `.github/workflows/tests.yml`; `push` ve `pull_request` (main), Ubuntu ve Windows, Python 3.12, yalnız `pytest` kurulur.
+- CI: `.github/workflows/tests.yml`; `push` ve `pull_request` (main), Ubuntu ve Windows, Python 3.12, `requirements.txt` kurulur (Playwright Python paketi dahil; Chromium indirilmez).
+- Kayıtlı rota testleri: `tests/test_golden_routes.py`, `tests/golden/` altındaki dört senaryonun kayıtlı yanıtlarını `replay.py` ile ağa çıkmadan oynatır; puan `tests/golden/baseline.json` altına düşerse test başarısız olur.
 - Test izolasyonu (unittest dahil): `travel_engine/storage.py` içindeki `is_test_run()` test çalıştırmasını giriş noktasından algılar (`unittest` veya `pytest`). `TRAVELPLAN_DB` ayarlı değilse veritabanı süreç başına geçici bir dizinde olur (her JSON yolu için ayrı dosya), arama günlüğü `server_v2.py` tarafından geçici dosyaya yönlendirilir ve eski JSON göçü kapanır. `TRAVELPLAN_DB` açıkça verilirse koruma kapalıdır. `tests/test_unittest_isolation.py` bunu alt süreçlerde test eder.
 
 ---

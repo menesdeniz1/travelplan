@@ -59,6 +59,14 @@ Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir r
 - **Bagaj:** kabin bagajı (varsayılan) veya kayıtlı bagaj seçilerek maliyet hesabına dahil edilir.
 - **Sıralama ve rozetler:** gerçek toplam + süre × zaman değeri (varsayılan 150 ₺/saat) + gece beklemesi cezası + risk cezası. Rozetler: *Önerilen*, *En Ucuz*, *En Hızlı*, *Düşük Risk*.
 - **Gece beklemesi:** 00:00–06:00 arasında en az 3 saatlik bekleme uyarı ve tahmini otel maliyeti ile işaretlenir.
+- **Sadece gerçek veriler** (`real_data_only`): tahmini kara bacağı veya tahmini maliyet parçası içeren seçenekler çıkarılır (bkz. Kara yolu).
+- **Tek girişli Schengen** (`schengen_single_entry`): Schengen'de başlayan bir zincir bölgeden çıkıp yeniden giremez; dışarıda başlayan bir zincir bölgeye yalnızca bir kez girebilir. Aktarma havalimanı bilinmeyen aktarmalı uçuşlar bu kipte elenir.
+- **Ara durakta tarih** (`via_on_date`): belirtilen ara durakta belirli bir günde bulunma kuralı (`Yunanistan:2026-10-31`).
+- **Arama yöntemi:** zincirler en iyi önce (öncelik kuyruğu) aranır; kuyruğun anahtarı nihai puanın alt sınırıdır. Bir uçuş araması, o rotanın Google takvim fiyatı şimdiye kadarki en iyi puanın 1,3 katını aşıyorsa atlanır (doğrudan uçuşlarda atlanmaz). Ayrıntı: `travel_engine/route_engine.py` başındaki açıklama.
+
+### Tur keşfi
+
+`/api/tour-explore` ve Telegram `/tur`, kalkış ile varış arasında bir aday şehir listesinden (ör. Budapeşte, Viyana, Krakov) ara durağı en az belirli bir süre (varsayılan 240 dk) olan turları arar. Adaylar sapma oranına göre süzülür; her aday için ayrı, küçük bir uçuş araması bütçesi kullanılır.
 
 ### Kara yolu (tren ve otobüs)
 
@@ -67,7 +75,7 @@ Ara bacaklar için kaynak sırası şöyledir (ayrıntı için [ARCHITECTURE.md]
 1. **Fiyatlı canlı kaynaklar (RegioJet, FlixBus, Trenitalia, isteğe bağlı Transitous):** gerçek sefer saati ve, gösterildiğinde, gerçek fiyat. RegioJet belgesiz halka açık API'dir (EUR); FlixBus otobüs seferleri belgesiz arama uçlarıdır; Trenitalia İtalya'daki trenler için gerçek fiyatı verir (bkz. Veri kaynakları). Sonuçları birleştirilir.
 2. **Google Haritalar (yedek):** yalnızca yukarıdaki kaynakların hiçbiri o çift ve tarih için sonuç vermezse sorgulanır. Gerçek sefer saati verir; fiyat yalnızca Maps bir fiyat gösterirse gelir, aksi halde fiyat bilinmiyor (`price_try` boş) olarak kalır. Bir aramada en fazla `TRAVELPLAN_MAPS_BUDGET` (varsayılan 4) sayfa yüklemesi yapılır; sınır dolunca atlanan bağlantılar için sonuç sayfasında uyarı çıkar.
 3. **Statik tablo:** 21 tren/otobüs koridorunun tipik saat ve fiyatları. Bu veri **tahmini** olarak etiketlenir.
-4. **Mesafe tahmini:** yol mesafesi 700 km'yi geçmeyen ve yukarıdakilerin hiçbirinin bilmediği çiftler için. 06:00–20:00 arasında 2 saatte bir kalkış varsayar. **Tahmini** olarak etiketlenir.
+4. **Mesafe tahmini:** yol mesafesi 700 km'yi (rota motorunun kara bacaklarında 800 km'yi) geçmeyen ve yukarıdakilerin hiçbirinin bilmediği çiftler için. 06:00–20:00 arasında 2 saatte bir kalkış varsayar. **Tahmini** olarak etiketlenir.
 
 "Sadece gerçek veriler" seçildiğinde 3 ve 4. adımlar hiç çalıştırılmaz; yalnızca 1 ve 2. adımların sonuçları kullanılır.
 
@@ -89,7 +97,8 @@ Ara bacaklar için kaynak sırası şöyledir (ayrıntı için [ARCHITECTURE.md]
 
 - **Kurallı takip (trip watch):** direkt uçuş bütçesi ve yan yol bütçesi ile birlikte tüm arama kuralları saklanır. Bütçenin altına düşen fiyat için bildirim gelir; önceki bildirilen fiyattan daha düşük olmadıkça tekrar bildirilmez.
 - **Klasik takip:** tek rota için hedef bütçe. Çok modlu tasarruf 1.000 ₺'yi aşarsa da bildirilir.
-- **Otomatik tarama:** sunucu açıkken ilk tarama başlangıçtan yaklaşık 10 saniye sonra, sonra 6 saatte bir çalışır. Arayüzdeki tarama düğmesi (`/api/tracker/scan-now`) beklemeden çalıştırır.
+- **Otomatik tarama:** sunucu açıkken 6 saatte bir çalışır (`TRAVELPLAN_SCAN_INTERVAL`, en az 15 dk). Son taramanın zamanı veritabanında saklanır: başlangıçtan yaklaşık 10 saniye sonra, yalnızca son taramadan bu yana aralık dolmuşsa tarama yapılır. Arayüzdeki tarama düğmesi (`/api/tracker/scan-now`) beklemeden çalıştırır.
+- **Gece ön taraması:** takipli gezi rotaları her gece bir kez, yerel 03:00–05:00 arasında önceden aranır ve önbellek ısıtılır (`TRAVELPLAN_PREFETCH=0` kapatır).
 
 ### Telegram
 
@@ -106,6 +115,7 @@ Telegram komutları yalnızca `telegram_chat_id` olarak kayıtlı sohbetten kabu
 /gezi Atina Prag 27.10 esnek 2                tarihler ±2 gün taransın
 /gezi Atina Prag 27.10 dönüş 30.10            gidiş-dönüş
 /gezi ... bagajsız | valiz                    yalnız kabin bagajı | kayıtlı bagaj
+/tur Atina Prag 25.10 en geç 28.10 12:00      ara duraklı tur keşfi
 /takip 9500 6500                              son aramaya göre: direkt 9.500 ₺, yan yol 6.500 ₺
 /takip 9500                                   yalnızca direkt bütçe
 /liste                                        aktif takipler
@@ -126,7 +136,9 @@ Tarih biçimleri: `28.10`, `28.10.2026`, `2026-10-28`, `yarın`, `bugün`. Yıl 
 
 - Google Flights üst üste **3** aramada başarısız olursa sağlık "sorunlu" olur. Hem arayüzde hem Telegram'da uyarı gelir; düzelince ayrıca bildirilir.
 - Google engel sayfası (`/sorry/`, captcha, onay duvarı) algılanırsa tüm süreç için **15 dakika** canlı uçuş araması durdurulur.
-- `GET /api/health` ve Telegram `/durum` aynı bilgiyi verir: uçuş sağlığı, EUR/TRY kuru ve kaynağı, takip sayıları, son aramalar, tarayıcı durumu.
+- Son 1 veya 24 saatte engel oranı %1'i ya da boş sayfa oranı %20'yi aşarsa ayrıca uyarı gelir.
+- Google istekleri (Flights, Haritalar, Hotels) süreç genelinde saatte 60 ve günde 300 ile sınırlıdır (`TRAVELPLAN_GOOGLE_HOURLY_LIMIT`, `TRAVELPLAN_GOOGLE_DAILY_LIMIT`). Arka plan işleri (takip taraması, gece ön taraması) bu sınırın en fazla %70'ini kullanır; kalanı kullanıcı aramalarına ayrılır.
+- `GET /api/health` ve Telegram `/durum` aynı bilgiyi verir: uçuş sağlığı, EUR/TRY kuru ve kaynağı, takip sayıları, son aramalar, tarayıcı durumu. `/api/health` ayrıca kara yolu kaynaklarının sağlığını (`ground_sources`) verir.
 
 ---
 
@@ -174,6 +186,14 @@ Tarayıcıda **http://localhost:8085** adresini açın. Sunucu varsayılan olara
 | `TRAVELPLAN_HOTELS` | `0` (kapalı) | `1` ise gece beklemesinde Google Hotels üzerinden gerçek otel fiyatı aranır (isteğe bağlı / opt-in kaynak). |
 | `TRAVELPLAN_HOTELS_BUDGET` | `2` | Bir rota araması için en fazla Google Hotels sayfa yüklemesi. |
 | `TRAVELPLAN_HOTELS_CACHE` | repo kökü `hotel_cache.db` | Google Hotels fiyat önbellek dosyası (24 saat geçerli). `off` önbelleği kapatır. |
+| `TRAVELPLAN_OBSERVATIONS` | repo kökü `observations.db` | Gözlenen en düşük uçuş fiyatları (aday sırası için; 60 gün tutulur). `off` kapatır. |
+| `TRAVELPLAN_SCAN_INTERVAL` | `21600` (6 saat) | Takip tarama aralığı, saniye (en az 900). |
+| `TRAVELPLAN_PREFETCH` | `1` | `0` ise gece ön taraması kapalıdır. |
+| `TRAVELPLAN_PREFETCH_WINDOW` | `03:00-05:00` | Gece ön taramasının yerel saat aralığı. |
+| `TRAVELPLAN_GOOGLE_HOURLY_LIMIT` | `60` | Süreç genelinde saatlik Google isteği sınırı. |
+| `TRAVELPLAN_GOOGLE_DAILY_LIMIT` | `300` | Süreç genelinde günlük Google isteği sınırı. |
+| `TRAVELPLAN_RECORD_DIR` / `TRAVELPLAN_REPLAY_DIR` | boş | Kaynak çağrılarını bu dizine JSON olarak kaydeder / ağa çıkmadan bu dizinden tekrar oynatır (`travel_engine/replay.py`). |
+| `TRAVELPLAN_ENV_FILE` | repo kökü `.env` | Okunacak `.env` dosyasının yolu (kabukta veya servis tanımında ayarlanır). |
 
 ---
 
@@ -229,10 +249,11 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 ## Veri saklama
 
 - **`travelplan.db` (SQLite, WAL modu):** takipler (`watches`), fiyat geçmişi (`price_history`), uyarılar (`alerts`) ve sürüm bilgisi (`meta`). Konum `TRAVELPLAN_DB` ile değiştirilebilir.
-- **`ground_cache.db` (SQLite, WAL modu):** kara yolu yanıtları, çift ve tarih başına tüm gün (RegioJet, FlixBus, Trenitalia, Transitous ve Google Haritalar). Konum `TRAVELPLAN_GROUND_CACHE` ile değiştirilir, `off` ile kapatılır. `.gitignore` bu dosyayı henüz listelemiyor; git'e eklemeyin.
+- **`ground_cache.db` (SQLite, WAL modu):** kara yolu yanıtları, çift ve tarih başına tüm gün (RegioJet, FlixBus, Trenitalia, Transitous ve Google Haritalar). Konum `TRAVELPLAN_GROUND_CACHE` ile değiştirilir, `off` ile kapatılır. `.gitignore` içindedir.
 - **`flight_cache.db` (SQLite, WAL modu):** canlı Google Flights aramalarının ayrıştırılmış sonuçları (L2 önbellek) ve takvim fiyatları. Konum `TRAVELPLAN_FLIGHT_CACHE` ile değiştirilir, `off` ile kapatılır.
 - **`hotel_cache.db` (SQLite, WAL modu):** Google Hotels üzerinden alınan gerçek otel fiyatları (24 saat geçerli). Konum `TRAVELPLAN_HOTELS_CACHE` ile değiştirilir, `off` ile kapatılır.
 - **`search_log.db` (SQLite):** her canlı Google Flights aramasının rotası, tarihi, sonucu ve en ucuz fiyatı. Kayıtlar 180 gün ve en fazla 50.000 satır tutulur; temizlik günde en fazla bir kez yapılır. Al/bekle önerisi bu veriyi kullanır.
+- **`observations.db` (SQLite):** rota ve tarih başına gözlenen en düşük uçuş fiyatları; rota motoru arama sırasını buna göre de düzenler. Kayıtlar 60 gün tutulur. Konum `TRAVELPLAN_OBSERVATIONS`.
 - **Eski JSON dosyaları:** `watches.json`, `price_history.json`, `alerts.json` ilk açılışta, ilgili tablo boşsa veritabanına aktarılır; dosya `*.migrated.bak` adına taşınır ve silinmez. Tablo doluysa dosya yerinde kalır. Her dosya bir kez işlenir; bundan sonra aynı adlı bir JSON dosyası yeniden oluşsa bile uygulama onu okumaz.
 - **`config.json`:** Telegram ayarları (`/api/settings/telegram` ile yazılır).
 - **`logs/server.log`:** sunucu günlüğü; 5 MB'lık 3 dosya olarak döner.
@@ -244,11 +265,11 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 
 - Google Flights için tek bir paylaşımlı Chromium çalışır. Aramalar arasında en az 2 saniye bekleme vardır. Görsel, font ve izleme istekleri engellenir.
 - Tarayıcı 300 saniye boşta kalınca kapanır ve her 50 aramada bir yeniden başlatılır.
-- Canlı uçuş sonuçları 10 dakika önbelleklenir. Boş sonuçlar önbelleğe alınmaz.
+- Canlı uçuş sonuçları bellekte (L1) 10 dakika önbelleklenir; boş sonuçlar bellekte tutulmaz. Diskteki önbellekte (L2, `flight_cache.db`) dolu yanıtlar 45 dakika, boş ("no_flights") yanıtlar 10 dakika geçerlidir.
 - Eşzamanlı arama sayfası üst sınırı `TRAVELPLAN_MAX_BROWSERS` ile belirlenir (varsayılan 1).
 - Kara yolu kaynakları (RegioJet, FlixBus, Trenitalia, Transitous) bir çift ve tarih için aynı anda sorgulanır; her kaynak gün boyunca istenir (Trenitalia ve Transitous sayfa sayfa), kalkış saati filtresi sonradan yerelde uygulanır. Google Haritalar yalnızca yedek kaynaktır ve kendi başlangıç saatine göre ayrı önbelleklenir; sayfa yükleme bütçesi değişmedi. Yanıtlar bellekte ve `ground_cache.db` içinde önbelleklenir: aynı çift ve gün için sonraki aramalar, başka bir süreçte bile, kaynağa istek atmaz. Bu süreçte bir kaynağın sonucu alınamazsa (hata, engel) o yanıt saklanmaz.
 - Google Haritalar sayfa yüklemeleri de aynı tarayıcı havuzunu ve sınırı kullanır; bir aramada en fazla `TRAVELPLAN_MAPS_BUDGET` yükleme yapılır (varsayılan 4), iki yükleme arası en az 8 saniye.
-- Bellek kullanımı `GET /api/health` içinde (`process_rss_mb`) görünür; bu ölçüm yalnızca Windows'ta yapılır.
+- Bellek kullanımı `GET /api/health` içinde (`process_rss_mb`) görünür (Windows'ta `GetProcessMemoryInfo`, macOS ve Linux'ta `ps` ile ölçülür).
 
 ---
 
@@ -258,7 +279,8 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 python -m pytest -q
 ```
 
-- Resmi test komutu `pytest`'tir. CI (`.github/workflows/tests.yml`) Ubuntu ve Windows üzerinde Python 3.12 ile çalışır ve yalnızca `pytest` kurar; Playwright kurulmaz.
+- Resmi test komutu `pytest`'tir. CI (`.github/workflows/tests.yml`) Ubuntu ve Windows üzerinde Python 3.12 ile çalışır ve `requirements.txt` kurar (Playwright Python paketi dahil); Chromium indirilmez.
+- **Kayıtlı rota testleri:** `tests/golden/` altında dört senaryonun (Atina–Prag, İstanbul–Prag, Prag–İstanbul Selanik üzerinden, Londra–Viyana) kayıtlı canlı yanıtları vardır. `tests/test_golden_routes.py` bunları ağa çıkmadan tekrar oynatır ve 20 aramalık bütçeyle bulunan ilk üç seçenekten birinin, 40 aramalık bütçenin en iyisine %2 yakın olup olmadığını ölçer; sonuç `tests/golden/baseline.json` puanının altına düşerse test başarısız olur. Kayıtlar `scripts/golden_record.py` ile alınır. `scripts/bench_engine.py` motorun çevrimdışı hız ölçümüdür.
 - **Son çalıştırma (19 Ekim 2026):** `python -m pytest -q`: 2038 geçti (+388 alt test), 0 başarısız. `python -m unittest discover tests`: 1599 geçti, 0 başarısız.
 - Testler ağa çıkmaz: Google Flights, RegioJet, FlixBus ve kur çağrıları sahte (stub) yanıtlarla değiştirilir.
 - `tests/conftest.py` testleri geçici bir veri dizinine yönlendirir ve her test kendi veritabanı dosyasını kullanır. Gerçek `travelplan.db` testlerle değişmez.
@@ -269,7 +291,7 @@ python -m pytest -q
 ## Bilinen sınırlamalar
 
 - **Google Flights kırılgandır.** Sayfa yapısı değişirse, captcha gelirse veya dil/bölge ayarı değişirse sonuç boşalabilir. Yedek uçuş kaynağı yoktur.
-- **Kara yolu verisi çoğunlukla tahmini:** RegioJet dışındaki tren/otobüs saatleri ve fiyatları statik tablodan veya mesafeden gelir. Gecikme bilgisi yoktur.
+- **Kara yolu verisi her yerde gerçek değil:** canlı kaynaklar (RegioJet, FlixBus, Trenitalia, isteğe bağlı Transitous, yedek olarak Google Haritalar) bir çifti bilmezse saat ve fiyat statik tablodan veya mesafeden gelir ve tahmini olarak etiketlenir. Gecikme bilgisi yoktur.
 - **Google Haritalar kırılgandır ve engellenebilir.** Sayfa yapısı değişirse ya da engel sayfası gelirse yedek sonuç alınamaz; sağlık göstergesinde `google_maps` olarak görünür.
 - **FlixBus belgesiz uçtur.** Sunucuda bağlıdır, ama arama uçları belgesizdir ve değişebilir. Sonuç yoksa RegioJet, statik tablo veya mesafe tahmini kullanılır.
 - **Transitous isteğe bağlıdır ve varsayılan olarak kapalıdır** (kullanım koşulları gereği Transitous ekibine bildirim sonrası açılmalı). Açıkken istasyon çapası yalnızca `HUB_STATIONS` listesindeki şehirlerde kullanılır; diğer yerlerde şehir merkezinden aranır ve merkez istasyondan uzaksa sonuç boş dönebilir.
@@ -282,7 +304,7 @@ python -m pytest -q
 - **Şehir merkezleri sınırlı doğrulanmıştır:** yalnızca 10 büyük şehir referansa karşı test edilir; diğer merkezler doğrulanmadı.
 - **Tek kullanıcı:** kimlik doğrulama yoktur ve olmayacaktır (kapsam dışı).
 - **Telegram `/takip`** son sorguyu bellekte tutar.
-- **Kapsam:** Avrupa ve Türkiye. Sayfa başlığı artık Avrupa'yı söylüyor; arayüzdeki varış alanının etiketi ve yer tutucusu hâlâ "dünya" diyor (kozmetik; kapsam değişmez).
+- **Kapsam:** Avrupa ve Türkiye.
 
 ---
 
@@ -294,7 +316,8 @@ Tüm uçlar `http://localhost:8085` altındadır. Yanıtlar JSON'dur (UTF-8). Ta
 
 | Uç nokta | Ne döner | Önemli parametreler |
 | :--- | :--- | :--- |
-| `/api/trip-search` | Kurallı arama: sıralı seçenekler, en iyi/en ucuz/en hızlı, tarih ve gidiş-dönüş sonuçları, al/bekle önerisi. | `origin`, `destination`, `depart_dates` (zorunlu, virgüllü, en fazla 7), `arrive_by`, `depart_after`, `via`, `include_side_routes` (0/1), `max_stops` (0–3), `budget` (1–60), `min_stay` (`Yer:dk;…`), `cabin_bag`, `checked_bag` (0/1), `flex_days` (0–3), `return_dates`, `return_arrive_by`, `return_depart_after`, `return_via`, `min_stay_hours`, `time_value_try_per_hour` |
+| `/api/trip-search` | Kurallı arama: sıralı seçenekler, en iyi/en ucuz/en hızlı, tarih ve gidiş-dönüş sonuçları, al/bekle önerisi. | `origin`, `destination`, `depart_dates` (zorunlu, virgüllü, en fazla 7), `arrive_by`, `depart_after`, `via`, `include_side_routes` (0/1), `max_stops` (0–3), `budget` (1–60), `min_stay` (`Yer:dk;…`), `cabin_bag`, `checked_bag`, `real_data_only`, `schengen_single_entry` (0/1), `via_on_date` (`Yer:YYYY-AA-GG;…`), `flex_days` (0–3), `return_dates`, `return_arrive_by`, `return_depart_after`, `return_via`, `return_via_on_date`, `min_stay_hours`, `time_value_try_per_hour` |
+| `/api/tour-explore` | Tur keşfi: aday şehirler üzerinden ara duraklı turlar. | `origin`, `destination`, `depart_dates` (zorunlu), `arrive_by`, `depart_after`, `candidates` (virgüllü), `min_stay` (0–2880 dk, varsayılan 240), `budget_per_candidate` (1–20, varsayılan 8), `max_candidates` (1–12, varsayılan 8) |
 | `/api/live-flights` | Canlı uçuş listesi, fiyat geçmişi ve ±3 günlük fiyat matrisi. Arayüzün ana arama ucu. | `origin`, `destination`, `departure_date`, `return_date`, `trip_type` (`roundtrip` / `oneway`) |
 | `/api/price-history` | Bir rota ve tarih için geçmiş fiyatlar. | `origin`, `destination`, `departure_date`, `trip_type`, `current_price`, `airline`, `days` |
 | `/api/price-matrix` | Tarih esnekliği matrisi (arayüz bunu `live-flights` içinden kullanır). | `origin`, `destination`, `departure_date`, `trip_type`, `current_price`, `airline` |
@@ -326,9 +349,13 @@ static/js/app.js              Arayüz betiği (Gezi Planı, hızlı arama, takip
 ROADMAP.md                    Fazlar, durum ve riskler
 docs/ARCHITECTURE.md          Mimari ve akışlar
 docs/examples/plan.md         Kabul örneği: eski seyahat planı (Gidiş 2 senaryosu)
-scripts/                      Windows başlatma ve otomatik başlatma
+scripts/                      Windows ve macOS başlatma, otomatik başlatma; golden_record.py, bench_engine.py
 travel_engine/
   route_engine.py             Rota motoru (zincir araması, bütçe, puanlama)
+  tour_explore.py             Tur keşfi (aday şehirler üzerinden)
+  google_budget.py            Süreç genelinde Google istek sınırı ve öncelik sınıfları
+  observations.py             Gözlenen en düşük uçuş fiyatları
+  replay.py                   Kaynak çağrılarını kaydetme ve tekrar oynatma
   trip_planner.py             Kurallı arama girişi; motoru çağırır, sonuçları biçimlendirir
   multimodal_router.py        Çok modlu yönlendirici (Telegram /ara, takip tarayıcısı, planlayıcının eski yolu)
   costs.py, roundtrip.py, flexdates.py, advisor.py   Maliyet/risk, gidiş-dönüş, esnek tarih, al/bekle
