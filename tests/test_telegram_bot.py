@@ -201,6 +201,16 @@ class FormatResultsTests(unittest.TestCase):
         self.assertIn("Ryanair (aktarmalı)", text)
         self.assertIn('🔗 <a href="https://www.google.com/travel/flights?q=x&amp;y=1">Google Flights</a>', text)
 
+    def test_connection_mark_follows_the_card_stop_text(self):
+        # The provider's stop texts: only "Aktarmasız" is non-stop; a leg without stop text is not marked
+        for stops, marked in (("Aktarmasız", False), ("1 aktarma", True), ("2 aktarma", True),
+                              ("bilinmiyor", True), ("Aktarmalı (tahmini)", True), (None, False)):
+            with self.subTest(stops=stops):
+                direct = _direct_option(2100.0)
+                direct["legs"][0]["stops"] = stops
+                text = format_results("Atina", "Prag", "2026-10-28", self.result([], direct))
+                self.assertEqual("Ryanair (aktarmalı)" in text, marked)
+
     def test_non_https_link_is_not_shown(self):
         direct = _direct_option(2100.0)
         direct["legs"][0]["booking_url"] = "javascript:alert(1)"
@@ -315,6 +325,7 @@ class HandleUpdateTests(unittest.TestCase):
             "arrive_by": None,
             "via": None,
             "include_side_routes": True,
+            "max_results": 500,   # every option, so side routes are not cut off by direct flights
         }])
         self.assertEqual(self.provider.calls, [])
         self.assertEqual(len(self.notifier.sent), 2)

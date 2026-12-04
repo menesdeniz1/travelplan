@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from travel_engine.providers.base import FlightProvider
 from travel_engine.tour_explore import format_nights_line
+from travel_engine.trip_planner import ENGINE_MAX_RESULTS
 
 logger = logging.getLogger(__name__)
 
@@ -903,12 +904,26 @@ def _option_block(index: Optional[int], option: Dict[str, Any], direct_price: Op
     return f"{prefix}{chain}\n    {total_line} · {' · '.join(details)}{nights_line}"
 
 
+# The "stops" text of a non-stop Google card (google_flights_provider); every other text there means a
+# connection: "N aktarma", "bilinmiyor" (no stop info), "Aktarmalı (tahmini)" (too long for a non-stop).
+NON_STOP_TEXT = "Aktarmasız"
+
+
+def _is_connection(leg: Dict[str, Any]) -> bool:
+    """True for a flight leg with a stop: layover airports known, or the card's stop text is not non-stop.
+    A leg without any stop text is not marked (as before, when a missing is_direct meant non-stop)."""
+    if leg.get("layovers"):
+        return True
+    stops = str(leg.get("stops") or "").strip()
+    return bool(stops) and stops.casefold() != NON_STOP_TEXT.casefold()
+
+
 def _direct_flight_lines(option: Dict[str, Any]) -> Tuple[List[str], Optional[float]]:
     """/ara's "cheapest direct" lines for a planner direct option, and its price for savings (None when
     the total is incomplete, i.e. only a lower bound)."""
     flights = [l for l in (option.get("legs") or []) if isinstance(l, dict) and l.get("type") == "flight"]
     airlines = ", ".join(dict.fromkeys(str(l.get("operator")) for l in flights if l.get("operator"))) or "Havayolu"
-    stops = " (aktarmalı)" if any(l.get("layovers") for l in flights) else ""
+    stops = " (aktarmalı)" if any(_is_connection(l) for l in flights) else ""
     # Times and duration of the flight itself (the option also spans the airport transfers)
     first, last = (flights[0], flights[-1]) if flights else (option, option)
     depart_at, arrive_at = first.get("depart_at"), last.get("arrive_at")
@@ -1456,6 +1471,9 @@ class TelegramCommandBot:
                 arrive_by=None,
                 via=None,
                 include_side_routes=True,
+                # Every option, not the first 10 by score: the side-route section must not depend on
+                # how many direct flights rank above the side routes.
+                max_results=ENGINE_MAX_RESULTS,
                 **_planner_options(command),
             ) or {}
             self._reply(format_results(origin, destination, travel_date, result))

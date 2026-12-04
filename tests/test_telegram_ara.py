@@ -108,6 +108,35 @@ class AraOnRouteEngineTests(unittest.TestCase):
         self.assertEqual(self.notifier.sent, ["Önceki arama sürüyor, lütfen bekleyin."])
         self.assertEqual(self.flights.calls, [])
 
+    def test_side_route_is_shown_even_when_many_direct_flights_rank_above_it(self):
+        # 12 direct flights at 5000-5110 score better than the slow 3000 side route (1200 flight + 1800
+        # overnight train), so the planner's options list (first 10 by score) holds only direct flights.
+        directs = [flight("Iberia", f"{8 + i:02d}:00 – {10 + i:02d}:10", 5000 + 10 * i, "MXP ➔ BCN")
+                   for i in range(12)]
+        segments = {("Girona", "Barcelona"): [seg("Girona", "Barcelona-Sants", "10:00", 900, 1800)]}
+        bot = self.make_bot({("Milano", "Barcelona", DAY): directs, **SIDE}, segments=segments)
+        reply = self.ara(bot)
+        self.assertNotIn("Yan rota bulunamadı", reply)
+        self.assertIn("🚆 <b>Yan rota önerileri</b>", reply)
+        self.assertIn("✈️ Ryanair BGY→GRO 07:00–08:20", reply)
+        self.assertIn("3,000 ₺", reply)
+        self.assertIn("<code>+2,000 ₺</code> tasarruf", reply)
+        self.assertNotIn("rota daha", reply)   # one side route, shown
+
+    def test_connection_without_a_readable_layover_code_is_marked(self):
+        # A Google card that says "1 aktarma" but names no layover airport: the engine leaves layovers
+        # empty, the leg keeps the card's stops text.
+        connecting = flight("Iberia", "08:00 – 12:10", 9000, "MXP ➔ BCN", direct=False, layover="")
+        bot = self.make_bot({("Milano", "Barcelona", DAY): [connecting]}, segments={})
+        reply = self.ara(bot)
+        self.assertIn("✈️ <b>En ucuz direkt:</b> Iberia (aktarmalı) ·", reply)
+
+    def test_non_stop_flight_is_not_marked(self):
+        bot = self.make_bot(dict(DIRECT), segments={})
+        reply = self.ara(bot)
+        self.assertIn("✈️ <b>En ucuz direkt:</b> Iberia · 08:00–10:10 ·", reply)
+        self.assertNotIn("aktarmalı", reply)
+
     def test_takip_after_ara_keeps_the_remembered_query(self):
         bot = self.make_bot({**DIRECT, **SIDE})
         bot.tracker = mock.Mock()
