@@ -20,6 +20,7 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
+from travel_engine.money import add_try_money
 
 _DATE_FMT = "%Y-%m-%d"
 
@@ -143,7 +144,7 @@ def cheapest_by_date(options: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         current = best.get(day)
         if current is None or price < current["best_true_total_try"]:
             best[day] = {"date": day, "best_true_total_try": price, "option_index": index}
-    return [best[day] for day in sorted(best)]
+    return [add_try_money(best[day], "best_true_total_try") for day in sorted(best)]
 
 
 def flex_summary(options: List[Dict[str, Any]], requested_date: str) -> Dict[str, Any]:

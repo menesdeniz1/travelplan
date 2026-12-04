@@ -16,6 +16,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Dict, Optional, Any, List
 from .models import TripWatch
+from .money import record_currency
 from .storage import get_store, import_legacy_json, resolve_db_path, utc_now_iso
 
 
@@ -45,6 +46,7 @@ def _watch_from_item(item: Any) -> TripWatch:
         trip_query=item.get("trip_query"),
         direct_budget_try=item.get("direct_budget_try"),
         last_trip_alert=item.get("last_trip_alert"),
+        currency=record_currency(item),
     )
     for r in item.get("history", []):
         w.add_reading(r["price_try"], datetime.fromisoformat(r["timestamp"]))

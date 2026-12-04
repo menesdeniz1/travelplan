@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from travel_engine import advisor
 from travel_engine.flexdates import expand_flex_dates, flex_summary
 from travel_engine.providers.base import FlightProvider
+from travel_engine.money import add_try_money, ensure_leg_price
 from travel_engine.journey_common import DEFAULT_TIME_VALUE_TRY_PER_HOUR
 from travel_engine.roundtrip import combine_roundtrip
 
@@ -74,8 +75,9 @@ def _optional_flag(value: Any) -> Optional[bool]:
 def _with_station_names(leg: Dict[str, Any]) -> Dict[str, Any]:
     """A copy of an engine leg that always carries origin_station_name / dest_station_name, source and
     price_is_estimated (null when the engine did not set them), and the engine's zone fields (depart_tz,
-    arrive_tz, depart_utc, arrive_utc) unchanged."""
-    return {
+    arrive_tz, depart_utc, arrive_utc) unchanged. A leg without the Money fields (another engine, an old
+    record) gets ``price`` / ``price_from`` derived from its TRY fields (see travel_engine/money.py)."""
+    return ensure_leg_price({
         **leg,
         "depart_tz": leg.get("depart_tz"),
         "arrive_tz": leg.get("arrive_tz"),
@@ -87,7 +89,7 @@ def _with_station_names(leg: Dict[str, Any]) -> Dict[str, Any]:
         "price_is_estimated": _optional_flag(leg.get("price_is_estimated")),
         "from_coord": leg.get("from_coord"),
         "to_coord": leg.get("to_coord"),
-    }
+    })
 
 
 def _rank_total(option: Dict[str, Any]) -> float:
@@ -111,7 +113,11 @@ def _map_engine_option(option: Dict[str, Any], via_on: bool) -> Dict[str, Any]:
         mapped["kind"] = "via_single_ticket"
     elif via_on and kind == "multi_flight":
         mapped["kind"] = "via_separate"
-    return mapped
+    return add_try_money(mapped, *_OPTION_TOTALS)
+
+
+# Option totals that carry a TRY Money twin without the suffix (true_total_try -> true_total, ...)
+_OPTION_TOTALS = ("total_try", "true_total_try", "total_lower_bound_try")
 
 
 # ---------------------------------------------------------------- planner

@@ -39,7 +39,7 @@ Düşük öncelikli bilinen sorunlar: statik tablolar sabit ₺; tam hizmet hava
 - **Veri kaynağı.** Google kazıması kullanım koşullarına aykırı ve tek IP'den günde 300 sayfayla çok kullanıcıyı taşımaz.
 - **Resmi seçenekler daraldı.** Amadeus Self-Service 17 Temmuz 2026'da kapandı; Kiwi Tequila 2024'ten beri yalnızca davetle. Travelpayouts Data API önbellekli fiyat veriyor ve affiliate'lere açık (canlı arama API'si 50 bin aylık kullanıcı istiyor). Duffel kullandıkça öde: rezervasyon başına ücret, 1500:1 arama/rezervasyon oranının üstü ücretli. Bu rakamlar ikincil kaynaklardan; karar öncesi sağlayıcının kendi sayfasından doğrulanmalı.
 - **Mimari.** Hesap yok, takipler tek kullanıcıya ait, zamanlayıcı süreç içinde, arama senkron.
-- **Şema.** `price_try` gibi alanlar ve Türkçe metinler motora gömülü; çok para birimi ve çok dil için API sözleşmesi değişmeli.
+- **Şema.** `price_try` gibi alanlar ve Türkçe metinler motora gömülü; çok para birimi ve çok dil için API sözleşmesi değişmeli. Faz 1'de fiyat "tutar + para birimi" modeline ekleyici olarak taşındı (`travel_engine/money.py`): bacaklarda özgün para birimindeki `price`, toplamlarda TRY `true_total` vb. eski `*_try` alanlarının yanında; arayüz ve Telegram henüz eski alanları okuyor, `*_try` alanlarının kaldırılması sonraki bir sürüme kaldı (`docs/ARCHITECTURE.md` §6.1). Türkçe metinler sürüyor.
 
 ## Ürün yönü
 

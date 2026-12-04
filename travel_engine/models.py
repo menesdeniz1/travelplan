@@ -50,6 +50,9 @@ class TripWatch:
     direct_budget_try: Optional[float] = None
     # Last price alerted per category, e.g. {"direct": 9500.0, "side": 6500.0}.
     last_trip_alert: Optional[Dict[str, float]] = None
+    # Currency of every amount of this watch (budgets, readings, alerted prices). Stored watches written
+    # before the money model have no such field and are read as "TRY" (travel_engine/money.py).
+    currency: str = "TRY"
 
     def add_reading(self, price: float, ts: Optional[datetime] = None) -> None:
         self.history.append(PriceReading(ts or datetime.now(timezone.utc), price))
@@ -78,6 +81,7 @@ class TripWatch:
             "trip_query": self.trip_query,
             "direct_budget_try": self.direct_budget_try,
             "last_trip_alert": self.last_trip_alert,
+            "currency": getattr(self, "currency", "TRY"),
             "history": [r.to_dict() for r in self.history[-10:]],
         }
 

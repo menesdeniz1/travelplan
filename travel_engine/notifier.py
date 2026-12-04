@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional, List, Tuple
 
+from .money import TRY
 from .storage import get_store, import_legacy_json, resolve_db_path
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -242,6 +243,7 @@ class AlertNotifier:
             "current_price": current_price,
             "target_budget": target_budget,
             "saving": saving,
+            "currency": TRY,  # of current_price, target_budget and saving; absent in older alerts = TRY
             "discount_pct": discount_pct,
             "airline": airline,
             "duration": duration,
@@ -293,6 +295,7 @@ class AlertNotifier:
             "target_budget": target_budget,
             "saving": budget_saving,
             "savings_vs_direct": savings_vs_direct,
+            "currency": TRY,  # of every amount above; absent in older alerts = TRY
             "duration": journey_duration_str,
             "segments_summary": segments_summary,
             "read": False,

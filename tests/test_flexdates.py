@@ -81,8 +81,8 @@ class CheapestByDateTests(unittest.TestCase):
         self.assertEqual(
             cheapest_by_date(options),
             [
-                {"date": "2026-10-25", "best_true_total_try": 3500.0, "option_index": 2},
-                {"date": "2026-10-27", "best_true_total_try": 3200.0, "option_index": 1},
+                {"date": "2026-10-25", "best_true_total_try": 3500.0, "best_true_total": {"amount": 3500.0, "currency": "TRY"}, "option_index": 2},
+                {"date": "2026-10-27", "best_true_total_try": 3200.0, "best_true_total": {"amount": 3200.0, "currency": "TRY"}, "option_index": 1},
             ],
         )
 
@@ -100,7 +100,7 @@ class CheapestByDateTests(unittest.TestCase):
         ]
         self.assertEqual(
             cheapest_by_date(options),
-            [{"date": "2026-10-28", "best_true_total_try": 2900.0, "option_index": 8}],
+            [{"date": "2026-10-28", "best_true_total_try": 2900.0, "best_true_total": {"amount": 2900.0, "currency": "TRY"}, "option_index": 8}],
         )
 
     def test_empty_inputs(self):
@@ -115,7 +115,7 @@ class DepartureDayTimeZoneTests(unittest.TestCase):
         # 01:30 Istanbul (UTC+3) on 28 Oct is 22:30 UTC on 27 Oct
         option = {"kind": "direct", "depart_utc": "2026-10-27T22:30:00Z", "depart_tz": "Europe/Istanbul",
                   "true_total_try": 3000}
-        self.assertEqual(cheapest_by_date([option]), [{"date": "2026-10-28", "best_true_total_try": 3000.0,
+        self.assertEqual(cheapest_by_date([option]), [{"date": "2026-10-28", "best_true_total_try": 3000.0, "best_true_total": {"amount": 3000.0, "currency": "TRY"},
                                                        "option_index": 0}])
 
     def test_utc_instant_is_enough_without_a_local_string(self):
@@ -131,7 +131,7 @@ class DepartureDayTimeZoneTests(unittest.TestCase):
              "depart_tz": "Europe/Istanbul", "true_total_try": 2500},
         ]
         self.assertEqual(cheapest_by_date(options),
-                         [{"date": "2026-10-28", "best_true_total_try": 2500.0, "option_index": 1}])
+                         [{"date": "2026-10-28", "best_true_total_try": 2500.0, "best_true_total": {"amount": 2500.0, "currency": "TRY"}, "option_index": 1}])
 
     def test_late_evening_in_london_stays_on_the_same_day(self):
         # 27 Oct 23:30 UTC is 23:30 in London (GMT after 25 Oct)

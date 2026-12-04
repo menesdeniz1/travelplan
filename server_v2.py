@@ -22,6 +22,7 @@ except ImportError:  # envfile missing: run on the plain process environment
     pass
 
 from travel_engine.fx import get_eur_try_rate
+from travel_engine.money import try_money
 from travel_engine.search_log import SearchLog
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
 from travel_engine.tracker import PriceTracker
@@ -1079,6 +1080,7 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                                 "transfer_mode": a.transfer_mode,
                                 "avg_duration_mins": a.avg_duration_mins,
                                 "avg_price_try": a.avg_price_try,
+                                "avg_price": try_money(a.avg_price_try),
                             } for a in cl.catchment_airports
                         ]
                     })

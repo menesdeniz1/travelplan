@@ -7,6 +7,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 
+from travel_engine.money import TRY, try_money
 from travel_engine.providers.google_flights_provider import CITY_MAP, normalize_turkish
 from travel_engine.storage import get_store, import_legacy_json, resolve_db_path
 
@@ -162,6 +163,7 @@ class PriceHistoryManager:
             "time_label": now.strftime("%H:%M"),
             "date_label": now.strftime("%d.%m"),
             "price": float(min_price),
+            "currency": TRY,  # of "price"; points recorded before the money model have none and are TRY
             "airline": airline,
         }
 
@@ -415,5 +417,6 @@ class PriceHistoryManager:
             "best_display": best_display,
             "best_is_live": best_is_live,
             "max_saving_try": max_saving,
+            "max_saving": try_money(max_saving),
             "days": days_matrix,
         }

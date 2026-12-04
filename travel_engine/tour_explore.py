@@ -11,6 +11,7 @@ from datetime import datetime, time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from travel_engine.airports import canonical_city, turkish_name
+from travel_engine.money import add_try_money
 
 TOUR_CITIES: Tuple[str, ...] = (
     "Budapeşte",
@@ -349,6 +350,10 @@ def format_nights_line(option: Dict[str, Any]) -> str:
     return f"Geceler: {' · '.join(parts)}"
 
 
+# Row amounts that carry a TRY Money twin without the suffix (true_total_try -> true_total, ...)
+_ROW_MONEY = ("true_total_try", "diff_vs_baseline_try")
+
+
 def _pick_best(options: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     if not options:
         return None
@@ -422,6 +427,7 @@ def explore_tour(
             "diff_vs_baseline_try": 0.0,
             "nights": nights(b_best),
         }
+        add_try_money(baseline_row, *_ROW_MONEY)
     else:
         baseline_row = None
 
@@ -465,6 +471,7 @@ def explore_tour(
             "diff_vs_baseline_try": diff,
             "nights": nights(best),
         })
+        add_try_money(rows[-1], *_ROW_MONEY)
 
     # Sort rows ascending by true_total_try
     rows.sort(key=lambda r: (r["true_total_try"] if r["true_total_try"] is not None else float("inf")))

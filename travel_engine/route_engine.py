@@ -132,6 +132,9 @@ Unknown prices and real data only
   False when a leg price or a cost part (baggage, transfers, hotel) is unknown; ``unknown_price_legs``
   counts the non-transfer legs with unknown prices and ``unknown_price_parts`` names the other unknown
   parts. ``total_lower_bound_try`` equals ``true_total_try``.
+- Money (travel_engine/money.py): each leg also carries ``price`` ({"amount", "currency"}, the fare in the
+  source's own currency, None when unknown) and ``price_from``; options carry ``total``, ``true_total`` and
+  ``total_lower_bound`` as TRY Money next to the ``*_try`` floats. Only the floats feed totals and scores.
 - Ranking (``rank_total_try`` and ``score``): an unknown leg adds a ranking-only value that is never shown
   and never part of a total: its ``price_from_try`` when given, else the median known ground price of the
   same travel-time band (RANK_BAND_MINS, a proxy for distance) among the ground segments of this search,
@@ -165,6 +168,7 @@ from zoneinfo import ZoneInfo
 from travel_engine import airports as _airports
 from travel_engine.airports import Airport, AirportDB, _city_table_country, haversine_km
 from travel_engine.providers.base import FlightProvider, GroundProvider
+from travel_engine.money import Money, add_try_money, original_price, price_field, try_money
 from travel_engine.providers.rail_bus_provider import DEFAULT_MAPS_BUDGET, MapsBudget
 from travel_engine.trace import SearchTrace
 from travel_engine.journey_common import (
@@ -678,6 +682,8 @@ def _serialise_leg(
         from_coord = _coord_for_place(db, leg.frm)
         to_coord = _coord_for_place(db, leg.to)
 
+    price_try = None if leg.price is None else round(float(leg.price), 2)
+    price_from_try = None if leg.price_from is None else round(float(leg.price_from), 2)
     return {
         "type": leg.kind,
         "operator": leg.operator,
@@ -690,9 +696,12 @@ def _serialise_leg(
         "depart_utc": _fmt_utc(leg.dep),
         "arrive_utc": _fmt_utc(leg.arr),
         # None = unknown price (never a substitute); price_known is False exactly then
-        "price_try": None if leg.price is None else round(float(leg.price), 2),
+        "price_try": price_try,
         "price_known": leg.price is not None,
-        "price_from_try": None if leg.price_from is None else round(float(leg.price_from), 2),
+        "price_from_try": price_from_try,
+        # Money beside the TRY floats: the fare in the source's currency, the "from" hint in TRY
+        "price": price_field(price_try, leg.price_original),
+        "price_from": try_money(price_from_try),
         "is_estimated": bool(leg.estimated),
         "booking_url": leg.url,
         "origin_station_name": leg.origin_station_name,
@@ -800,6 +809,9 @@ class _Leg:
     vehicle_types: Tuple[str, ...] = ()
     layovers: Tuple[str, ...] = ()
     is_direct: bool = True
+    # The fare in the source's own currency (RegioJet EUR, ...); None means "price is in TRY" (flights,
+    # transfers, lira sources). Display only: never compared, never part of a total or the score.
+    price_original: Optional[Money] = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -2440,6 +2452,7 @@ class _Run:
                 is_last_service=is_last_service,
                 next_dep=next_dep,
                 vehicle_types=tuple(getattr(seg, "vehicle_types", None) or ()),
+                price_original=original_price(getattr(seg, "price_try", None), getattr(seg, "price_eur", None)),
             )
             stays = self.add_stay(state, stay_label, stay_mins)
             if self.via:
@@ -3060,7 +3073,7 @@ class RouteEngine:
         score += RISK_PENALTY_TRY.get(level, RISK_PENALTY_TRY["medium"])
 
         first, last = legs[0], legs[-1]
-        return {
+        option = {
             "kind": kind,
             "depart_at": _fmt_local(first.dep, first.dep_tz),
             "arrive_at": _fmt_local(last.arr, last.arr_tz),
@@ -3090,6 +3103,7 @@ class RouteEngine:
             "stopover": dict(state.stays[0]) if state.stays else None,
             "stopovers": [dict(stay) for stay in state.stays],
         }
+        return add_try_money(option, "total_try", "true_total_try", "total_lower_bound_try")
 
     # ------------------------------------------------------------ result
 
