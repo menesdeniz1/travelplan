@@ -732,5 +732,66 @@ class HealthTests(_ProviderCase):
         json.dumps(self.provider.health_status(), allow_nan=False)
 
 
+class BaseUrlTests(_ProviderCase):
+    """Base URL: ``base_url`` argument, else TRAVELPLAN_TRANSITOUS_URL, else the public Transitous API."""
+
+    OWN = "https://motis.example.test/api/v1"
+
+    def _without_url_env(self):
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop(tp.ENV_URL, None)
+
+    def _plan_url(self, provider):
+        provider.search("Milano", "Venezia", _DAY, from_coord=MILANO, to_coord=VENEZIA)
+        return self.net.plan_calls()[-1].full_url
+
+    def test_default_base_url_is_unchanged(self):
+        self._without_url_env()
+        provider = self._make()
+        self.assertEqual(tp.API_BASE, "https://api.transitous.org/api/v1")
+        self.assertEqual(provider.base_url, tp.API_BASE)
+        url = self._plan_url(provider)
+        self.assertTrue(url.startswith("https://api.transitous.org/api/v1/plan?"), url)
+        provider.search("Milano", "Zzyzx Stop", _DAY, from_coord=MILANO)
+        self.assertEqual(self.net.geocode_calls()[-1].full_url,
+                         "https://api.transitous.org/api/v1/geocode?text=Zzyzx+Stop")
+
+    def test_blank_values_count_as_not_given(self):
+        self._without_url_env()
+        os.environ[tp.ENV_URL] = "   "
+        self.assertEqual(self._make(base_url="").base_url, tp.API_BASE)
+        self.assertEqual(self._make(base_url="  ").base_url, tp.API_BASE)
+
+    def test_base_url_argument_is_used_for_plan_and_geocode(self):
+        self._without_url_env()
+        provider = self._make(base_url=self.OWN + "/")  # trailing slash is removed
+        self.assertEqual(provider.base_url, self.OWN)
+        url = self._plan_url(provider)
+        self.assertTrue(url.startswith(self.OWN + "/plan?"), url)
+        query = _query(self.net.plan_calls()[-1])
+        self.assertEqual(query["transitModes"], "RAIL,BUS,COACH")
+        self.assertEqual(query["fromPlace"], "45.464200,9.190000")
+        provider.search("Milano", "Zzyzx Stop", _DAY, from_coord=MILANO)
+        self.assertEqual(self.net.geocode_calls()[-1].full_url, self.OWN + "/geocode?text=Zzyzx+Stop")
+
+    def test_environment_variable_sets_the_base_url(self):
+        self._without_url_env()
+        os.environ[tp.ENV_URL] = " " + self.OWN + "/ "
+        provider = tp.TransitousProvider(min_interval_secs=0, airport_db=self.airports,
+                                         anchor_cache_path=None)
+        self.assertEqual(provider.base_url, self.OWN)
+        self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/plan?"))
+
+    def test_argument_overrides_the_environment_variable(self):
+        self._without_url_env()
+        os.environ[tp.ENV_URL] = "https://env.example.test/api/v1"
+        provider = self._make(base_url=self.OWN)
+        self.assertEqual(provider.base_url, self.OWN)
+        self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/plan?"))
+        self.assertFalse(any("env.example.test" in r.full_url for r in self.net.calls))
+
+
 if __name__ == "__main__":
     unittest.main()

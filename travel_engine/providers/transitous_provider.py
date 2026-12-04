@@ -23,6 +23,10 @@ commercial use. Requests therefore carry ``DEFAULT_USER_AGENT``, are spaced by `
 (process-wide) and cached (``cache_ttl`` for journeys, 7 days for geocoding). The /plan endpoint is
 resource intensive, so the owner contacts the Transitous team before enabling it.
 
+Own MOTIS instance: the base URL (``API_BASE`` by default, version path included) can be replaced with
+the ``base_url`` constructor argument or, when that is not given, the ``TRAVELPLAN_TRANSITOUS_URL``
+environment variable (read when the provider is built). The API version path is not changed by this.
+
 Segments: one ``ScheduledSegment`` per journey covering the whole trip (walk legs included). Times are
 converted from UTC to the local time zone of the first and last stop. ``is_estimated`` is False (real
 timetable) but fares are not in the feed, so ``price_try`` is None (unknown, shown as "fiyat yok"); ``price_is_estimated`` is False and ``price_eur`` None.
@@ -52,6 +56,8 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "transitous"
 ENV_FLAG = "TRAVELPLAN_TRANSITOUS"
+# Base URL override (own MOTIS instance). Read once, when the provider is built; see ``resolve_base_url``.
+ENV_URL = "TRAVELPLAN_TRANSITOUS_URL"
 API_BASE = "https://api.transitous.org/api/v1"
 PLAN_URL = API_BASE + "/plan"
 GEOCODE_URL = API_BASE + "/geocode"
@@ -110,6 +116,19 @@ _now = time.monotonic
 _sleep = time.sleep
 # Wall clock: anchor timestamps are stored in the JSON file, so they must survive a restart.
 _wall = time.time
+
+
+def resolve_base_url(base_url: Optional[str] = None) -> str:
+    """The API base URL: ``base_url``, else ``TRAVELPLAN_TRANSITOUS_URL``, else ``API_BASE``.
+
+    Blank values count as not given. A trailing ``/`` is removed. The base includes the API version
+    path (``.../api/v1``); ``/plan`` and ``/geocode`` are appended to it.
+    """
+    for candidate in (base_url, os.environ.get(ENV_URL)):
+        value = (candidate or "").strip().rstrip("/")
+        if value:
+            return value
+    return API_BASE
 
 
 def is_enabled() -> bool:
@@ -500,7 +519,10 @@ class TransitousProvider:
         user_agent: str = DEFAULT_USER_AGENT,
         airport_db: Optional[AirportDB] = None,
         anchor_cache_path: Optional[str] = DEFAULT_ANCHOR_CACHE_PATH,
+        base_url: Optional[str] = None,
     ):
+        # None or blank: TRAVELPLAN_TRANSITOUS_URL, else API_BASE (see resolve_base_url)
+        self.base_url = resolve_base_url(base_url)
         self.timeout = timeout
         self.cache_ttl = cache_ttl
         self.min_interval_secs = min_interval_secs
@@ -716,7 +738,7 @@ class TransitousProvider:
         if hit is not None and now - hit[0] < GEOCODE_TTL_SECONDS:
             return hit[1]
 
-        payload = self._get_json(GEOCODE_URL + "?" + urllib.parse.urlencode({"text": name}))
+        payload = self._get_json(self.base_url + "/geocode?" + urllib.parse.urlencode({"text": name}))
         if not isinstance(payload, list):
             raise self._record_failure(None, "geocode response is not a list")
         hits: List[_Hit] = []
@@ -753,7 +775,7 @@ class TransitousProvider:
         if hit is not None and now - hit[0] < self.cache_ttl:
             return list(hit[1])
 
-        url = PLAN_URL + "?" + urllib.parse.urlencode({
+        url = self.base_url + "/plan?" + urllib.parse.urlencode({
             "fromPlace": f"{origin.lat:.6f},{origin.lon:.6f}",
             "toPlace": f"{dest.lat:.6f},{dest.lon:.6f}",
             "time": request_time,

@@ -182,6 +182,7 @@ Tarayıcıda **http://localhost:8085** adresini açın. Sunucu varsayılan olara
 | `TELEGRAM_BOT_TOKEN` | boş | Telegram bot token'ı. `config.json` içinde varsa o kullanılır. |
 | `TELEGRAM_CHAT_ID` | boş | Sahip sohbet ID'si. `config.json` içinde varsa o kullanılır. |
 | `TRAVELPLAN_TRANSITOUS` | `0` (kapalı) | `1` ise Transitous'tan gerçek tren/otobüs saatleri alınır (isteğe bağlı kaynak). Açmadan önce Transitous ekibine bildirin; bkz. Veri kaynakları. |
+| `TRAVELPLAN_TRANSITOUS_URL` | `https://api.transitous.org/api/v1` | Transitous API taban adresi (sürüm yolu dahil, ör. kendi MOTIS kurulumunuz için `https://motis.ornek/api/v1`). Sondaki `/` kırpılır; boş değer varsayılanı kullanır. Sağlayıcı kurulurken okunur (değişiklik için sunucuyu yeniden başlatın). Açma/kapama yine `TRAVELPLAN_TRANSITOUS` ile yapılır. |
 | `TRAVELPLAN_MAPS_BUDGET` | `4` | Bir arama için en fazla Google Haritalar sayfa yüklemesi (yedek kaynak). `0` Maps'i kapatır. Bkz. Veri kaynakları. |
 | `TRAVELPLAN_HOTELS` | `0` (kapalı) | `1` ise gece beklemesinde Google Hotels üzerinden gerçek otel fiyatı aranır (isteğe bağlı / opt-in kaynak). |
 | `TRAVELPLAN_HOTELS_BUDGET` | `2` | Bir rota araması için en fazla Google Hotels sayfa yüklemesi. |

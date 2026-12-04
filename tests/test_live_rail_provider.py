@@ -576,6 +576,61 @@ class LiveRailHealthTests(_LocationTestCase):
         self.assertEqual(health["consecutive_failures"], 0)
         self.assertEqual(router.search_calls, 0)
 
+    def test_http_status_is_kept_for_an_http_search_failure(self):
+        provider = self._provider()
+        error = urllib.error.HTTPError(lrp.ROUTE_SEARCH_URL, 503, "unavailable", None, None)
+        router = RegioJetRouter(searches={CITY_VIE_BUD: error})
+        with mock.patch(URLOPEN, side_effect=router):
+            self.assertIsNone(provider.search("Viyana", "Budapeşte", "2026-10-28"))
+        health = provider.health_status()
+        self.assertEqual(health["status"], "error")
+        self.assertEqual(health["last_http_status"], 503)
+        self.assertIsNotNone(health["last_error_at"])
+        self.assertEqual(router.search_calls, 1)
+
+    def test_consecutive_search_failures_are_counted(self):
+        provider = self._provider()
+        router = RegioJetRouter(searches={CITY_VIE_BUD: urllib.error.URLError("down")})
+        with mock.patch(URLOPEN, side_effect=router):
+            self.assertIsNone(provider.search("Viyana", "Budapeşte", "2026-10-28"))
+            self.assertIsNone(provider.search("Viyana", "Budapeşte", "2026-10-28"))  # errors are not cached
+        health = provider.health_status()
+        self.assertEqual(health["status"], "error")
+        self.assertEqual(health["consecutive_failures"], 2)
+        self.assertIsNone(health["last_http_status"])  # the last failure was a network error
+        self.assertIn("down", health["last_error"])
+        self.assertEqual(health["requests"], 3)  # locations once + two searches
+        self.assertEqual(router.search_calls, 2)
+
+    def test_success_after_search_failures_recovers_to_ok(self):
+        provider = self._provider()
+        failing = RegioJetRouter(searches={CITY_VIE_BUD: urllib.error.URLError("down")})
+        with mock.patch(URLOPEN, side_effect=failing):
+            provider.search("Viyana", "Budapeşte", "2026-10-28")
+            provider.search("Viyana", "Budapeşte", "2026-10-28")
+        self.assertEqual(provider.health_status()["consecutive_failures"], 2)
+        with mock.patch(URLOPEN, side_effect=RegioJetRouter()):
+            self.assertIsNotNone(provider.search("Viyana", "Budapeşte", "2026-10-28"))
+        health = provider.health_status()
+        self.assertEqual(health["status"], "ok")
+        self.assertIsNone(health["last_error"])
+        self.assertIsNone(health["last_error_at"])
+        self.assertEqual(health["last_http_status"], 200)
+        self.assertEqual(health["consecutive_failures"], 0)
+        self.assertIsNotNone(health["last_ok_at"])
+        self.assertEqual(health["requests"], 4)  # locations once (cached) + three searches
+
+    def test_cache_hit_makes_no_request(self):
+        provider = self._provider()
+        router = RegioJetRouter()
+        with mock.patch(URLOPEN, side_effect=router):
+            provider.search("Viyana", "Budapeşte", "2026-10-28")
+            provider.search("Viyana", "Budapeşte", "2026-10-28", earliest_dep_time="12:00")
+        health = provider.health_status()
+        self.assertEqual(router.search_calls, 1)
+        self.assertEqual(health["requests"], 2)  # locations + one search; the cache hit is not counted
+        self.assertEqual(health["status"], "ok")
+
 
 if __name__ == "__main__":
     unittest.main()
