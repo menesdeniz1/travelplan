@@ -1,5 +1,7 @@
 # TravelPlan Ürün Yol Haritası (v2)
 
+> Bu belge kapsam tanımıdır (tek kullanıcı, hesap ve barındırma yok). Güncel durum ve sıradaki işler: [ROADMAP_V3.md](ROADMAP_V3.md).
+
 > Tarih: 21 Ekim 2026. Bu dosya, claude.ai'deki "TravelPlan Ürün Yol Haritası" dokümanının repo kopyasıdır. Ajanların uyguladığı görev kartları `docs/agent/` altındadır; bir kart ile bu dosya çelişirse kart geçerlidir. Eski yol haritası (Faz 0–5): [ROADMAP.md](../ROADMAP.md).
 
 TravelPlan'in sonraki sürümü aranacak havalimanlarını sabit listeden değil veriden seçecek, sınırlı Google aramasını en umut verici rotalara harcayacak ve sonucu kademeli verecek. Hedef: ilk sonuç 20 sn'de, tam sonuç 60 sn'de, arama başına en fazla 8 Google sayfası ve ekrandaki her fiyatın kaynağı ile zamanı belli. Plan 8 hafta sürüyor; 2. haftanın sonundaki keşif denemesi (çoklu havalimanı araması ve Keşfet) mimarinin hangi yoldan ilerleyeceğine karar veriyor.

@@ -1,5 +1,7 @@
 # 🗺️ TravelPlan Yol Haritası
 
+> **Arşiv.** Bu dosya 19 Ekim 2026'ya kadarki fazların geçmiş kaydıdır; durum ve test sayıları o tarihe aittir. Güncel yol haritası: [docs/ROADMAP_V3.md](docs/ROADMAP_V3.md).
+
 > **Kimin için:** Sadece kendim. Çok kullanıcı, hosting, hesap sistemi yok — her iş "herhangi bir şehir çifti için kurallı aramayı ucuzlatıyor mu?" sorusuyla seçilir.
 > **Son güncelleme:** 19 Ekim 2026 (kod ile karşılaştırılarak işaretlendi)
 
