@@ -139,6 +139,48 @@ class TestTelegramHtmlFormatting(NotifierTestBase):
         self.assertNotIn("tren", text.lower())
         self.assertIn("Aşamalar ayrı ayrı biletlenebilir", text)
 
+    def _multimodal_text(self, mock_urlopen, **extra):
+        mock_urlopen.return_value = _ok_response()
+        n = self.make_notifier(telegram=True)
+        n.send_multimodal_alert(
+            origin="Milano", destination="Barcelona", multimodal_price=1500, target_budget=6000,
+            savings_vs_direct=7500, journey_duration_str="5 sa", segments_summary="segment",
+            departure_date="2026-10-28", **extra)
+        return _sent_payload(mock_urlopen)["text"]
+
+    @patch("urllib.request.urlopen")
+    def test_multimodal_hint_follows_the_option_kind(self, mock_urlopen):
+        expected = {
+            "ground": "yalnızca kara yolu",
+            "multi_flight": "Uçuşlar ayrı biletlerle satılır",
+            "via_separate": "Uçuşlar ayrı biletlerle satılır",
+            "side_route": "Aşamalar ayrı ayrı biletlenir; biri gecikirse",
+        }
+        for kind, phrase in expected.items():
+            with self.subTest(kind=kind):
+                text = self._multimodal_text(mock_urlopen, option_kind=kind)
+                self.assertIn(phrase, text)
+                self.assertNotIn(notifier_module.MULTIMODAL_DEFAULT_HINT, text)
+
+    @patch("urllib.request.urlopen")
+    def test_ground_hint_does_not_claim_airport_or_train(self, mock_urlopen):
+        text = self._multimodal_text(mock_urlopen, option_kind="ground")
+        self.assertNotIn("havalimanı", text)
+        self.assertNotIn("tren", text.lower())
+
+    @patch("urllib.request.urlopen")
+    def test_empty_or_unknown_kind_keeps_the_neutral_hint(self, mock_urlopen):
+        for extra in ({}, {"option_kind": ""}, {"option_kind": "roundtrip"}, {"option_kind": "direct"}):
+            with self.subTest(extra=extra):
+                text = self._multimodal_text(mock_urlopen, **extra)
+                self.assertIn(notifier_module.MULTIMODAL_DEFAULT_HINT, text)
+
+    def test_option_kind_is_not_stored_in_the_web_alert(self):
+        n = self.make_notifier(telegram=False)
+        record = n.send_multimodal_alert("IST", "London", 2500, 3000, 0, "12s", "segment",
+                                         option_kind="side_route")
+        self.assertNotIn("option_kind", record)
+
     @patch("urllib.request.urlopen")
     def test_test_telegram_connection_sends_html(self, mock_urlopen):
         mock_urlopen.return_value = _ok_response()

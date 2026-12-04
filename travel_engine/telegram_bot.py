@@ -959,6 +959,18 @@ def _direct_flight_lines(option: Dict[str, Any]) -> Tuple[List[str], Optional[fl
     return lines, price
 
 
+def _engine_warnings(result: Dict[str, Any]) -> List[str]:
+    """The engine's warnings as shown to the user (/ara and /gezi).
+
+    The engine's own budget warning is dropped (the bot prints its own budget line once) and the
+    "not searched because of the budget" note goes last, so they do not use up the limited places
+    that failures and blocks need. Otherwise the engine's order is kept.
+    """
+    warnings = [str(w) for w in (result.get("warnings") or []) if str(w) != BUDGET_WARNING]
+    warnings.sort(key=lambda w: w.startswith(BUDGET_NOTE_PREFIX))
+    return warnings
+
+
 def format_results(
     origin: str,
     destination: str,
@@ -982,12 +994,7 @@ def format_results(
 
     # Engine warnings (failed searches, unknown airports, Google blocking...) and an exhausted search
     # budget: without them a real error would read as "no flights". Empty when there is nothing to say.
-    # The engine's own budget warning is dropped (the budget line below says it once) and its
-    # "not searched because of the budget" note goes last, so they do not use up the three places
-    # that failures and blocks need.
-    engine_warnings = [str(w) for w in (result.get("warnings") or []) if str(w) != BUDGET_WARNING]
-    engine_warnings.sort(key=lambda w: w.startswith(BUDGET_NOTE_PREFIX))
-    notice_lines: List[str] = [f"⚠️ {_e(w, 200)}" for w in engine_warnings[:3]]
+    notice_lines: List[str] = [f"⚠️ {_e(w, 200)}" for w in _engine_warnings(result)[:3]]
     if result.get("budget_exhausted"):
         notice_lines.append(
             "⚠️ Arama bütçesi doldu; daha fazla aday olabilir. Daha derin arama için "
@@ -1132,7 +1139,7 @@ def format_trip_results(query: Dict[str, Any], result: Dict[str, Any], limit: in
 
     lines.extend(_trip_extra_lines(query, result))
 
-    for warning in [str(w) for w in (result.get("warnings") or [])][:5]:
+    for warning in _engine_warnings(result)[:5]:
         lines.append(f"⚠️ {_e(warning, 200)}")
     lines.append("ℹ️ <i>Ayrı biletli seçeneklerde bağlantı kaçabilir; aktarma sürelerini kendiniz kontrol edin.</i>")
     return _fit("\n".join(lines))

@@ -8,6 +8,7 @@ from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from travel_engine import telegram_bot as tb
+from travel_engine.route_engine.constants import BUDGET_NOTE_PREFIX, BUDGET_WARNING
 from travel_engine.telegram_bot import (
     TelegramCommandBot,
     format_results,
@@ -1204,6 +1205,37 @@ class FormatRouteOptionTests(unittest.TestCase):
         text = format_trip_results(self.QUERY, self._result(budget_exhausted=True,
                                                            query={"flight_search_budget": 60}))
         self.assertIn("en fazla (60)", text)
+
+    BUDGET_WARNINGS = [
+        BUDGET_WARNING,
+        BUDGET_NOTE_PREFIX + "ATH→BTS (27.10)",
+        "Uçuş araması başarısız: ATH→PRG (zaman aşımı)",
+    ]
+
+    def _assert_budget_said_once(self, text):
+        self.assertEqual(text.count("Arama bütçesi doldu"), 1)
+        self.assertIn("Uçuş araması başarısız: ATH→PRG (zaman aşımı)", text)
+        # The budget note goes after the failure
+        self.assertLess(text.index("Uçuş araması başarısız"), text.index(BUDGET_NOTE_PREFIX))
+
+    def test_one_way_budget_message_is_shown_once(self):
+        text = format_trip_results(self.QUERY, self._result(budget_exhausted=True,
+                                                           warnings=list(self.BUDGET_WARNINGS)))
+        self._assert_budget_said_once(text)
+
+    def test_roundtrip_budget_message_is_shown_once(self):
+        combo = {"total_try": 8500.0, "stay_hours": 116.0, "label": "Gidiş: Direkt uçuş + Dönüş: Direkt uçuş"}
+        query = dict(self.QUERY, return_dates=["2026-10-30"])
+        text = format_trip_results(query, self._result(budget_exhausted=True,
+                                                      warnings=list(self.BUDGET_WARNINGS),
+                                                      roundtrip={"return": {}, "combos": [combo]}))
+        self.assertIn("Gidiş-dönüş kombinasyonları", text)
+        self._assert_budget_said_once(text)
+
+    def test_warnings_without_budget_keep_their_order(self):
+        warnings = ["Uçuş araması başarısız: X", "Bilinmeyen havalimanı: Y"]
+        text = format_trip_results(self.QUERY, self._result(warnings=warnings))
+        self.assertIn("⚠️ Uçuş araması başarısız: X\n⚠️ Bilinmeyen havalimanı: Y\n", text)
 
     def test_rule_header_lines(self):
         query = dict(self.QUERY, max_stops=1, flight_search_budget=30, flex_days=2, cabin_bag=False,

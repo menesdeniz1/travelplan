@@ -36,6 +36,28 @@ ALERT_LIMIT = 50
 DEDUPE_META_PREFIX = "alert_dedupe:"
 DEDUPE_TTL_DAYS = 30
 
+# Closing hint of the multimodal Telegram alert, by the planner option's kind. The kinds are the route
+# engine's (route_engine/options.py: "ground", "side_route", "multi_flight") and the planner's
+# via-mode name of a separate-ticket flight chain (trip_planner.py: "via_separate"). Any other kind,
+# including the daemon's "roundtrip" combination, or none gets the kind-neutral hint.
+MULTIMODAL_DEFAULT_HINT = "Aşamalar ayrı ayrı biletlenebilir; aktarma sürelerini kendiniz kontrol edin."
+_MULTIMODAL_KIND_HINTS = {
+    "ground": "Yolculuk yalnızca kara yolu aşamalarından oluşur; kalkış saatlerini kendiniz kontrol edin.",
+    "multi_flight": "Uçuşlar ayrı biletlerle satılır; biri gecikirse sonraki uçuş korunmaz, "
+                    "aktarma sürelerini kendiniz kontrol edin.",
+    "via_separate": "Uçuşlar ayrı biletlerle satılır; biri gecikirse sonraki uçuş korunmaz, "
+                    "aktarma sürelerini kendiniz kontrol edin.",
+    # The engine calls every chain with a non-flight main stage "side_route": two rail stages with no
+    # flight count too, so this text must not claim a flight or an airport.
+    "side_route": "Aşamalar ayrı ayrı biletlenir; biri gecikirse sonraki korunmaz, "
+                  "aşamalar arasındaki aktarma sürelerini kendiniz kontrol edin.",
+}
+
+
+def _multimodal_hint(option_kind: Any) -> str:
+    """The multimodal alert's closing hint for option_kind (the kind-neutral one if empty or unknown)."""
+    return _MULTIMODAL_KIND_HINTS.get(str(option_kind or "").strip(), MULTIMODAL_DEFAULT_HINT)
+
 
 def _atomic_write_json(path: str, data: Any, indent: Optional[int] = None) -> None:
     """Write JSON to a temp file in the same directory, then atomically replace `path`."""
@@ -352,10 +374,13 @@ class AlertNotifier:
         route_id: str = "",
         note: str = "",
         dedupe_key: str = "",
+        option_kind: str = "",
     ) -> Dict[str, Any]:
         """Trigger multi-modal hybrid route opportunity alert across all notification channels.
 
         dedupe_key: optional; see send_alert.
+        option_kind: optional; the planner option's kind. It picks the closing hint of the Telegram
+        message (_MULTIMODAL_KIND_HINTS); empty or unknown kinds get the kind-neutral hint.
         """
         budget_saving = round(target_budget - multimodal_price, 2)
         alert_record = {
@@ -398,9 +423,7 @@ class AlertNotifier:
                 f"{direct_saving_str}\n"
                 f"🔥 <b>Bütçe Kazancı:</b> <code>+{budget_saving:,.0f} ₺</code>"
                 f"{note_str}\n\n"
-                # Kind-neutral: this alert also covers ground-only and two separate-ticket flight
-                # options, and the caller passes neither the option kind nor its legs.
-                f"✨ <i>Aşamalar ayrı ayrı biletlenebilir; aktarma sürelerini kendiniz kontrol edin.</i>"
+                f"✨ <i>{_multimodal_hint(option_kind)}</i>"
             )
 
             ok, _ = self._post_telegram(text)
