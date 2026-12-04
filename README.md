@@ -39,7 +39,7 @@ Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir r
 
 - **Kapsam:** Avrupa şehirleri ve Türkiye. Çok kullanıcı, hesap sistemi ve bilet satışı yoktur; araç yalnızca arar ve resmi satış sitelerine yönlendirir.
 - **Çalışma yeri:** Kendi bilgisayarınızda, yalnızca `127.0.0.1` üzerinde.
-- **Durum ve planlar:** [ROADMAP.md](ROADMAP.md). Mimari ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+- **Durum ve planlar:** güncel yol haritası [docs/ROADMAP_V3.md](docs/ROADMAP_V3.md) (Aralık 2026; açık kalan işler ve sıradaki adımlar). [ROADMAP.md](ROADMAP.md) Ekim 2026'ya kadarki fazların geçmiş kaydıdır. Mimari ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Faz 2 veri kaynağı araştırması: [docs/FAZ2_VERI_KAYNAKLARI.md](docs/FAZ2_VERI_KAYNAKLARI.md).
 
 ---
 
@@ -285,7 +285,7 @@ python -m pytest -q --cov=travel_engine --cov=server_v2   # kapsam (CI ubuntu i�
 - Resmi test komutu `pytest`'tir. CI (`.github/workflows/tests.yml`) her PR'da (yığın PR'lar dahil) ve `main`'e push'ta çalışır: ayrı bir `lint` işi (`ruff check .`), Ubuntu ve Windows üzerinde Python 3.12 ile testler. Ubuntu işi Chromium kurar, kapsamı ölçer (eşik `--cov-fail-under=88`, özet iş çıktısında, `coverage.xml` artifact olarak) ve tarayıcılı duman testinin atlanmasına izin vermez. Ayrıntı: `docs/ARCHITECTURE.md` §14.
 - **Tarayıcılı duman testi:** `tests/test_browser_smoke.py` gerçek sunucuyu kayıtlı sağlayıcı verisiyle açar ve arayüzde headless Chromium ile bir Gezi Planı araması yapar (konsol hatası olmamalı, sonuç kartları ve fiyat görünmeli). Chromium yoksa atlanır (`python -m playwright install chromium` ile kurulur); `TRAVELPLAN_REQUIRE_BROWSER=1` atlamayı hataya çevirir, `PLAYWRIGHT_CHROMIUM_EXECUTABLE` belirli bir Chromium ikilisini gösterir.
 - **Kayıtlı rota testleri:** `tests/golden/` altında dört senaryonun (Atina–Prag, İstanbul–Prag, Prag–İstanbul Selanik üzerinden, Londra–Viyana) kayıtlı canlı yanıtları vardır. `tests/test_golden_routes.py` bunları ağa çıkmadan tekrar oynatır ve 20 aramalık bütçeyle bulunan ilk üç seçenekten birinin, 40 aramalık bütçenin en iyisine %2 yakın olup olmadığını ölçer; sonuç `tests/golden/baseline.json` puanının altına düşerse test başarısız olur. Kayıtlar `scripts/golden_record.py` ile alınır. `scripts/bench_engine.py` motorun çevrimdışı hız ölçümüdür.
-- **Son çalıştırma (19 Ekim 2026):** `python -m pytest -q`: 2038 geçti (+388 alt test), 0 başarısız. `python -m unittest discover tests`: 1599 geçti, 0 başarısız.
+- **Son çalıştırma (4 Aralık 2026):** `python -m pytest -q`: 2487 geçti (+2494 alt test), 4 atlandı (3'ü Windows PowerShell testi, 1'i Chromium kurulu değilken tarayıcılı duman testi), 0 başarısız. `python -m unittest discover tests`: 2045 test, 3 atlandı, 0 başarısız.
 - Testler ağa çıkmaz: Google Flights, RegioJet, FlixBus ve kur çağrıları sahte (stub) yanıtlarla değiştirilir.
 - `tests/conftest.py` testleri geçici bir veri dizinine yönlendirir ve her test kendi veritabanı dosyasını kullanır. Gerçek `travelplan.db` testlerle değişmez.
 - `python -m unittest discover tests` de çalışır ve gerçek veriye dokunmaz. `conftest.py` bu komutta yüklenmediği için koruma `travel_engine/storage.py` içinde yapılır: test çalıştırması (giriş noktası `unittest` veya `pytest`) algılanırsa ve `TRAVELPLAN_DB` ayarlı değilse veritabanı süreç başına geçici bir dizinde olur, arama günlüğü de geçici olur ve eski JSON göçü kapanır. `TRAVELPLAN_DB` açıkça verilirse bu koruma kapalıdır. Korumayı `tests/test_unittest_isolation.py` test eder.
@@ -361,7 +361,9 @@ server_v2.py                  HTTP sunucusu, API uçları, 6 saatlik tarama iş 
 static/index.html             Arayüz (tek sayfa, HTML iskeleti)
 static/css/app.css            Arayüz stilleri
 static/js/app.js              Arayüz betiği (Gezi Planı, hızlı arama, takipler, Leaflet haritası)
-ROADMAP.md                    Fazlar, durum ve riskler
+ROADMAP.md                    Ekim 2026'ya kadarki fazlar (geçmiş kayıt)
+docs/ROADMAP_V3.md            Güncel yol haritası, açık işler
+docs/FAZ2_VERI_KAYNAKLARI.md  Faz 2 veri kaynağı araştırması
 docs/ARCHITECTURE.md          Mimari ve akışlar
 docs/examples/plan.md         Kabul örneği: eski seyahat planı (Gidiş 2 senaryosu)
 scripts/                      Windows ve macOS başlatma, otomatik başlatma; golden_record.py, bench_engine.py
