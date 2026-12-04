@@ -7,12 +7,12 @@ Aralık 2026 kod tabanı incelemesinin sonucu. `ROADMAP_V2.md` "tek kullanıcı,
 | Katman | Durum |
 |---|---|
 | Rota motoru | Güçlü: bütçeli arama, kıl payı seçenekler, zengin tanılama. `route_engine` paketi: Faz 1'de ~3200 satırlık tek dosya davranış değişmeden alt modüllere bölündü (her biri ≤ 720 satır; harita `docs/ARCHITECTURE.md` §4). Tek motor: eski çok modlu yönlendirici ve planlayıcının eski yolu kaldırıldı; `/ara` ve klasik takibin çok modlu kısmı da rota motorunu (`TripPlanner.plan_trip`) kullanıyor (Faz 1). |
-| Uçuş verisi | Tek kaynak Google Flights kazıması; günde 300 sayfa kotası, tek tarayıcı, yedek yok. |
+| Uçuş verisi | Tek kaynak Google Flights kazıması; günde 300 sayfa kotası, tek tarayıcı, yedek yok. Sayfalar arası 5–6 sn (`TRAVELPLAN_GOOGLE_MIN_INTERVAL`); 2 sn ile 4 Aralık 2026'da engel yendi. Kırılganlıklar aşağıda ("Google katmanı gözlemleri"). |
 | Kara yolu | RegioJet, FlixBus, Trenitalia, obilet belgesiz uçlar; ortak arayüz var (`providers/base.py`, Faz 1): yeni kaynak `RailBusProvider(ground_sources=[...])` ile takılıyor; statik tablo sabit ₺. |
 | Takip ve Telegram | Çalışıyor; Faz 0'da uyarı kaybı senaryoları kapatıldı. Gidiş-dönüş klasik takip de çok modlu kombinasyonları karşılaştırıyor; gönderim istisnasında talep bırakılıyor. |
 | Sunucu | stdlib `http.server`, kimlik doğrulama yok, kazıma istek içinde senkron (1–3 dk). |
 | Arayüz | `static/js/app.js` tek dosya ~3800 satır; mobil kırılım, URL'de durum ve arama iptali yok. |
-| Test ve CI | ~2490 test ~1 dakikada geçiyor. CI her PR'da (yığın PR'lar dahil) çalışıyor: ruff lint (taban ve istisna yok), satır kapsamı kapısı (%88; ölçülen ~%90), headless Chromium'la tarayıcılı duman testi (`tests/test_browser_smoke.py`). Tip denetimi yok. |
+| Test ve CI | ~2550 test ~1 dakikada geçiyor. CI her PR'da (yığın PR'lar dahil) çalışıyor: ruff lint (taban ve istisna yok), satır kapsamı kapısı (%88; ölçülen ~%90), headless Chromium'la tarayıcılı duman testi (`tests/test_browser_smoke.py`). Tip denetimi yok. |
 
 ## Faz 0 — Stabilizasyon (tamamlandı)
 
@@ -54,6 +54,31 @@ Faz 1'den kalan açıklar:
 7. **Para modeli yarım:** arayüz ve Telegram hâlâ `*_try` okuyor; `cost_breakdown` kalemlerinin Money eşi yok; obilet "başlayan" fiyatının özgün birimi saklanmıyor. `*_try` alanları Faz 4'te (API v2) kaldırılabilir.
 8. `DaemonTracker`, `FlightProvider` sözleşmesinde olmayan `_build_google_url` çağırıyor. (`_country_of` ve Google aktarma şehri tablosu merkez tablolara bağlandı; merkez tabloların bilmediği adlar küçük yerel istisna listelerinde.)
 9. **`TransitousProvider`** taban URL'si artık ayarlanabilir (`base_url` parametresi, `TRAVELPLAN_TRANSITOUS_URL`). **Açık kalan:** eski `/api/v1/plan` ucunu kullanıyor (güncel `/api/v6/plan`; `maxTransfers` anlamı değişti); sürüm geçişi yanıt biçimi canlı doğrulanarak yapılmalı (Faz 2 kara yolu işinin ön koşulu).
+
+## Google katmanı gözlemleri (4 Aralık 2026, canlı)
+
+İstanbul → Berlin gidiş-dönüş aramasında ölçüldü; tek ölçüm, kesin kanıt değil.
+- **Hız:** 2 sn aralıkla 70 saniyede 10 sayfadan sonra Google `/sorry` ile engelledi (15 dk bekleme). 5–6 sn aralıkla aynı arama 33 sayfa açtı, engel yok.
+- **Hata sayfası:** engelsiz aramada 33 sayfanın 7'si yeniden yüklemeden sonra da "Maalesef bir sorun oluştu" ile bitti; o aramalar sonuçsuz. Nedeni bilinmiyor (yumuşak kısıtlama olabilir). Yeniden yükleme artık `google_budget`'tan düşüyor ve `reloads` sayacında.
+- **Sorgu biçimi:** uygulama doğal dil sorgusu gönderiyor (`?q=one-way flights from … to …`); Google aynı girdiyi bazen sonuç sayfasına (`/search?tfs=…`), bazen keşif sayfasına (`/travel/explore`) çözüyor. Keşif sayfası `empty_page` sayılıyor.
+- **Otomasyon izi:** bağlam `Chrome/122` kullanıcı aracısı veriyor, tarayıcının kendi marka bilgisi `HeadlessChrome 151`, `navigator.webdriver` açık. Bunları gizlemek bot tespitini atlatmak olur; bilinçli olarak yapılmadı. Kalıcı çözüm Faz 2.
+- **Engel uyarısı:** engel ya da bekleme süresindeki red artık sonuç uyarılarında açıkça yazıyor (önceden "Hiçbir uçuş bulunamadı").
+- **Açık:** Google Haritalar aramaları uçuş aramalarıyla aynı anda çalışıyor; ayrıştırılmadı.
+
+## Aralık 2026 inceleme turu (tamamlandı)
+
+Faz 1 sonrası bağımsız inceleme ve düzeltmeleri (#24–#26):
+- `/ara` ve `/gezi` motor uyarılarını gösteriyor; bütçe mesajı bir kez.
+- `cheapest_side_combo` tüm çiftleri kurmadan aynı sonucu buluyor.
+- Doğrudan kategoride kendine arama (`HER→HER`) yok.
+- Çok modlu bildirim cümlesi seçeneğin türüne göre.
+- `fx`: USD, GBP, CHF, SEK, NOK, DKK, RON eklendi (Faz 2 kaynakları için ön koşul).
+- Klasik takip gerçek planlayıcı + motor + maliyet zinciriyle uçtan uca sınanıyor (`tests/test_classic_watch_e2e.py`).
+
+İncelemeden kalan, sahibin kararı gereken davranışlar:
+1. Kurallı gidiş-dönüş takipte en ucuz çift direkt + direkt ise toplam için uyarı gitmiyor (yalnız tek yön direkt uyarısı).
+2. Küçük arama bütçelerinde bölge blokları yan havalimanı aramalarının önüne geçiyor (İstanbul → Girit, bütçe 20: `side_extra` 10 → 4).
+3. `route_engine` paketinde yalnız dört ad (`MAX_COMPLETE_CHAINS`, `NEAR_MISS_CHAIN_CAP`, `MAX_DFS_STATES`, `_coord_for_place`) paket üzerinden yamalanabiliyor; başka bir sabiti yamalayan test sessizce etkisiz kalır.
 
 ## Sıradaki adımlar
 
