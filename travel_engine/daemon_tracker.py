@@ -164,6 +164,25 @@ def _segment_line(leg: Dict[str, Any]) -> str:
     return line + (" (tahmini)" if leg.get("is_estimated") else "")
 
 
+class _AlertClaim:
+    """An alert claimed in a watch's last-alert state before it is sent (its send may still fail).
+
+    previous is the (price, timestamp) the claim replaced. When that price was itself the claim of an
+    overlapping scan whose send was not confirmed yet, parent is that claim: if both sends fail, the
+    state has to go back past the parent's price as well, because it never reached Telegram either.
+    sent is None while the send is running, then True (the claim stays) or False (the send failed).
+    A claim whose send raised is never settled and stays, as it did before claims were tracked.
+    """
+
+    __slots__ = ("price", "previous", "parent", "sent")
+
+    def __init__(self, price: float, previous: tuple, parent: "_AlertClaim | None"):
+        self.price = price
+        self.previous = previous
+        self.parent = parent
+        self.sent: bool | None = None
+
+
 def _should_alert(price: float, last_price: float | None) -> bool:
     """Alert on the first sighting, then only when the price dropped further."""
     return last_price is None or price < last_price
@@ -382,25 +401,85 @@ class DaemonTracker:
         """True when Telegram is configured but the alert's Telegram message did not go out."""
         return telegram_configured and isinstance(alert, dict) and alert.get("telegram_sent") is False
 
+    @staticmethod
+    def _unconfirmed_claims(watch: Any) -> Dict[str, _AlertClaim]:
+        """The watch's unconfirmed alert claims: per slot, the claim that wrote the current value.
+
+        Kept on the watch object (not stored) so that every scan of that watch sees the same claims.
+        Read and change it only with the state lock held.
+        """
+        return watch.__dict__.setdefault("_open_alert_claims", {})
+
+    def _register_claim(self, watch: Any, slot: str, price: float, previous_price: float | None,
+                    previous_at: str | None = None) -> _AlertClaim:
+        """Register the claim a scan is writing over previous_price. Call with the state lock held."""
+        claims = self._unconfirmed_claims(watch)
+        top = claims.get(slot)
+        # The replaced price is an overlapping scan's unconfirmed claim only if that claim still
+        # holds the slot (a re-arm in between cleared the value, so there is nothing to go back past).
+        parent = top if top is not None and top.price == previous_price else None
+        claim = claims[slot] = _AlertClaim(price, (previous_price, previous_at), parent)
+        return claim
+
+    def _confirm_claim(self, watch: Any, slot: str, claim: _AlertClaim) -> None:
+        """The claimed alert went out (or there is nothing to retry): the claim stays for good."""
+        with self._state_lock():
+            claim.sent = True
+            claim.parent = None
+            claims = self._unconfirmed_claims(watch)
+            if claims.get(slot) is claim:
+                del claims[slot]
+
+    def _failed_claim_restore(self, watch: Any, slot: str, claim: _AlertClaim | None, price: float,
+                              current_price: float | None, previous: tuple) -> tuple | None:
+        """State to put back after a failed send, or None when the claim is no longer the current value.
+
+        Call with the state lock held. The state goes back to the newest price before the claim whose
+        send did not fail: a replaced price that was an overlapping scan's failed claim is skipped, and
+        one whose send is still running is kept (that scan releases it itself if it fails).
+        """
+        if claim is None:   # a claim that was not registered: compare by price only
+            return previous if current_price == price else None
+        claim.sent = False
+        claims = self._unconfirmed_claims(watch)
+        if claims.get(slot) is not claim:
+            return None     # a newer scan has re-claimed it; that scan's release goes back past this claim
+        if current_price != claim.price:
+            del claims[slot]
+            return None     # re-armed in the meantime; leave it alone
+        previous, older = claim.previous, claim.parent
+        while older is not None and older.sent is False:
+            previous, older = older.previous, older.parent
+        if older is not None and older.sent is None:
+            claims[slot] = older    # still being sent: it holds the slot again
+        else:
+            del claims[slot]
+        return previous
+
     def _release_watch_claim(self, watch: Any, price_attr: str, at_attr: str, price: float,
-                             previous_price: float | None, previous_at: str | None) -> None:
+                             previous_price: float | None, previous_at: str | None,
+                             claim: _AlertClaim | None = None) -> None:
         """Undo a classic watch's claimed alert if the claim we wrote is still the current value."""
         with self._state_lock():
-            if getattr(watch, price_attr, None) != price:
+            restore = self._failed_claim_restore(watch, price_attr, claim, price,
+                                                 getattr(watch, price_attr, None), (previous_price, previous_at))
+            if restore is None:
                 return  # a newer scan has re-claimed or re-armed it; leave it alone
-            setattr(watch, price_attr, previous_price)
-            setattr(watch, at_attr, previous_at)
+            setattr(watch, price_attr, restore[0])
+            setattr(watch, at_attr, restore[1])
 
-    def _release_trip_alert_claim(self, watch: TripWatch, kind: str, price: float, previous: float | None) -> None:
+    def _release_trip_alert_claim(self, watch: TripWatch, kind: str, price: float, previous: float | None,
+                                  claim: _AlertClaim | None = None) -> None:
         """Undo a claimed trip alert if the claim we wrote is still the current value."""
         with self._state_lock():
             current = dict(watch.last_trip_alert or {})
-            if current.get(kind) != price:
+            restore = self._failed_claim_restore(watch, kind, claim, price, current.get(kind), (previous, None))
+            if restore is None:
                 return  # a newer scan has re-claimed or re-armed this category; leave it alone
-            if previous is None:
+            if restore[0] is None:
                 current.pop(kind, None)
             else:
-                current[kind] = previous
+                current[kind] = restore[0]
             watch.last_trip_alert = current or None
 
     def _scan_trip_watch(self, watch: TripWatch) -> Dict[str, Any]:
@@ -446,8 +525,8 @@ class DaemonTracker:
         side_hit = side_price is not None and side_price <= side_budget
 
         # Record the reading and claim each alert under the lock, then send outside it.
-        # pending entries: (kind, option, price, previous last_trip_alert value for that kind)
-        pending: list[tuple[str, Dict[str, Any], float, float | None]] = []
+        # pending entries: (kind, option, price, previous last_trip_alert value for that kind, claim)
+        pending: list[tuple[str, Dict[str, Any], float, float | None, _AlertClaim]] = []
         with self._state_lock():
             watch.add_reading(overall_price)
             last = dict(watch.last_trip_alert or {})
@@ -460,11 +539,13 @@ class DaemonTracker:
             if side_price is not None and side_budget is not None and side_price > side_budget:
                 changed = last.pop("side", None) is not None or changed
             if direct_hit and _should_alert(direct_price, last.get("direct")):
-                pending.append(("direct", best_direct, direct_price, last.get("direct")))
+                claim = self._register_claim(watch, "direct", direct_price, last.get("direct"))
+                pending.append(("direct", best_direct, direct_price, last.get("direct"), claim))
                 last["direct"] = direct_price
                 changed = True
             if side_hit and _should_alert(side_price, last.get("side")):
-                pending.append(("side", side_option, side_price, last.get("side")))
+                claim = self._register_claim(watch, "side", side_price, last.get("side"))
+                pending.append(("side", side_option, side_price, last.get("side"), claim))
                 last["side"] = side_price
                 changed = True
             if changed:
@@ -472,7 +553,7 @@ class DaemonTracker:
 
         telegram_configured = self._telegram_configured() if pending else False
         alerts = []
-        for kind, option, price, previous in pending:
+        for kind, option, price, previous, claim in pending:
             note = _extras_note(option)
             extra = {"note": note} if note else {}
             if telegram_configured:
@@ -495,7 +576,9 @@ class DaemonTracker:
             # scan retries at the same price. Web-only setups keep the claim (no repeated web alerts).
             if self._telegram_failed(telegram_configured, alert):
                 logger.warning(f"Telegram send failed for {kind} trip alert of {watch.id}; will retry next scan")
-                self._release_trip_alert_claim(watch, kind, price, previous)
+                self._release_trip_alert_claim(watch, kind, price, previous, claim)
+            else:
+                self._confirm_claim(watch, kind, claim)
 
         with self._state_lock():
             if self.tracker:
@@ -658,7 +741,7 @@ class DaemonTracker:
         # Record the reading and claim the alert under the lock (so two scans cannot both
         # send it), but send it after releasing the lock: Telegram may take up to 10s.
         pending_alert = None
-        prev_alert_price = prev_alert_at = None
+        prev_alert_price = prev_alert_at = alert_claim = None
         with self._state_lock():
             watch.add_reading(current_price)
 
@@ -700,6 +783,8 @@ class DaemonTracker:
                     )
                     prev_alert_price = last_alert_price
                     prev_alert_at = getattr(watch, "last_alert_at", None)
+                    alert_claim = self._register_claim(watch, "last_alert_price", current_price,
+                                                   prev_alert_price, prev_alert_at)
                     setattr(watch, "last_alert_price", current_price)
                     setattr(watch, "last_alert_at", datetime.now(timezone.utc).isoformat())
                 else:
@@ -713,7 +798,9 @@ class DaemonTracker:
             if self._telegram_failed(telegram_configured, alert_result):
                 logger.warning(f"Telegram send failed for {watch.id}; will retry next scan")
                 self._release_watch_claim(watch, "last_alert_price", "last_alert_at",
-                                          current_price, prev_alert_price, prev_alert_at)
+                                          current_price, prev_alert_price, prev_alert_at, alert_claim)
+            else:
+                self._confirm_claim(watch, "last_alert_price", alert_claim)
 
         # Check Multi-Modal opportunities if enabled for this watch
         if getattr(watch, "include_multimodal", True):
@@ -763,6 +850,8 @@ class DaemonTracker:
                             prev_mm_at = getattr(watch, "last_mm_alert_at", None)
                             should_notify_mm = (last_mm_price is None) or (mm_price < last_mm_price)
                             if should_notify_mm:
+                                mm_claim = self._register_claim(watch, "last_mm_alert_price", mm_price,
+                                                            last_mm_price, prev_mm_at)
                                 setattr(watch, "last_mm_alert_price", mm_price)
                                 setattr(watch, "last_mm_alert_at", datetime.now(timezone.utc).isoformat())
 
@@ -785,7 +874,9 @@ class DaemonTracker:
                             if self._telegram_failed(telegram_configured, mm_alert):
                                 logger.warning(f"Telegram send failed for multimodal alert of {watch.id}; will retry next scan")
                                 self._release_watch_claim(watch, "last_mm_alert_price", "last_mm_alert_at",
-                                                          mm_price, last_mm_price, prev_mm_at)
+                                                          mm_price, last_mm_price, prev_mm_at, mm_claim)
+                            else:
+                                self._confirm_claim(watch, "last_mm_alert_price", mm_claim)
                             alert_result = alert_result or mm_alert
                         else:
                             logger.info(f"Skipping duplicate multimodal alert for {watch.id} (already alerted at {last_mm_price} TL)")
