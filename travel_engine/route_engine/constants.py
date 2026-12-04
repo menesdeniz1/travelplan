@@ -135,3 +135,10 @@ DATE_FMT = "%Y-%m-%d"
 DATETIME_FMT = "%Y-%m-%dT%H:%M"
 _HHMM_RE = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*$")
 _CODE_RE = re.compile(r"\b([A-Z]{3})\b")
+
+
+def google_blocked_warning(blocked: int, refused: int) -> str:
+    """Google blocked the flight scraper during this search: results are incomplete, not 'no flights'."""
+    missing = f"; {refused} uçuş araması yapılamadı" if refused else ""
+    return ("Google uçuş aramalarını geçici olarak engelledi" + missing +
+            ". Sonuçlar eksik olabilir; yaklaşık 15 dakika sonra yeniden deneyin.")

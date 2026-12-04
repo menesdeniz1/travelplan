@@ -566,6 +566,33 @@ class HealthTests(PlaywrightFakeTestCase):
 
 
 class RateLimitTests(PlaywrightFakeTestCase):
+    def setUp(self):
+        super().setUp()
+        # Exact spacing is asserted below; the jitter has its own test
+        patcher = mock.patch.object(gfp, "LAUNCH_JITTER_SHARE", 0.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_jitter_adds_up_to_a_fifth_of_the_interval(self):
+        with mock.patch.object(gfp, "LAUNCH_JITTER_SHARE", 0.2):
+            launch_times = []
+            for _ in range(30):
+                GoogleFlightsProvider._wait_for_launch_slot(5.0)
+                launch_times.append(self.clock.now)
+        gaps = [b - a for a, b in zip(launch_times, launch_times[1:])]
+        self.assertTrue(all(5.0 <= gap <= 6.0 + 1e-9 for gap in gaps), gaps)
+        self.assertGreater(len({round(gap, 3) for gap in gaps}), 1)
+
+    def test_default_interval_is_human_paced_and_env_overridable(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TRAVELPLAN_GOOGLE_MIN_INTERVAL", None)
+            self.assertEqual(gfp._min_interval_from_env(), 5.0)
+            os.environ["TRAVELPLAN_GOOGLE_MIN_INTERVAL"] = "8"
+            self.assertEqual(gfp._min_interval_from_env(), 8.0)
+            for bad in ("abc", "-1", "nan", "inf"):
+                os.environ["TRAVELPLAN_GOOGLE_MIN_INTERVAL"] = bad
+                self.assertEqual(gfp._min_interval_from_env(), 5.0)
+
     def test_wait_for_launch_slot_spaces_launches(self):
         launch_times = []
         for _ in range(3):

@@ -12,6 +12,7 @@ import atexit
 import logging
 import os
 import queue
+import random
 import re
 import subprocess
 import threading
@@ -975,6 +976,7 @@ RECENT_WINDOW = 20
 _NO_RESULTS_MARKERS = (
     "hicbir sonuc yok",                 # "Hiçbir sonuç yok."  (verified live)
     "aramanizla eslesen secenek yok",   # "Aramanızla eşleşen seçenek yok" (verified live)
+    "bu arama sonuc vermedi",           # "Bu arama sonuç vermedi ancak alternatif öneriler bulundu." (verified live 2026-12-04)
     "ucus bulunamadi",                  # "uçuş bulunamadı" (assumed)
     "sonuc yok",                        # "sonuç yok" (assumed)
     "no flights found",                 # assumed
@@ -1035,6 +1037,23 @@ def classify_page(url: str, body_text: str, card_count: int, parsed_count: int) 
     return "empty_page"
 
 
+# Seconds between two Google Flights page loads of this process (TRAVELPLAN_GOOGLE_MIN_INTERVAL overrides).
+# 2 s got the scraper blocked after 10 pages in 70 s (2026-12-04); 5-6 s is closer to a person clicking.
+DEFAULT_MIN_INTERVAL_SECS = 5.0
+LAUNCH_JITTER_SHARE = 0.2
+
+
+def _min_interval_from_env() -> float:
+    raw = os.environ.get("TRAVELPLAN_GOOGLE_MIN_INTERVAL", "").strip()
+    if not raw:
+        return DEFAULT_MIN_INTERVAL_SECS
+    try:
+        value = float(raw)
+    except ValueError:
+        return DEFAULT_MIN_INTERVAL_SECS
+    return value if value >= 0 and value == value and value != float("inf") else DEFAULT_MIN_INTERVAL_SECS
+
+
 class GoogleFlightsProvider:
     # Process-wide state: Playwright launches and Google's IP-level block are shared by all instances.
     _shared_lock = threading.Lock()
@@ -1046,6 +1065,7 @@ class GoogleFlightsProvider:
     _stats_l2_hits = 0
     _stats_blocked = 0
     _stats_failed = 0
+    _stats_refused = 0      # live searches refused while a block cooldown was running
     _page_history: deque = deque(maxlen=5000)
     _threshold_alert_active: bool = False
     _threshold_callbacks: List[Callable[[str, Dict[str, Any]], None]] = []
@@ -1053,7 +1073,7 @@ class GoogleFlightsProvider:
     def __init__(
         self,
         cache_ttl_seconds: int = 600,
-        min_interval_secs: float = 2.0,
+        min_interval_secs: Optional[float] = None,
         blocked_cooldown_secs: float = 900.0,
         on_health_change: Optional[Callable[[Dict[str, Any]], None]] = None,
         on_threshold_alert: Optional[Callable[[str, Dict[str, Any]], None]] = None,
@@ -1067,7 +1087,7 @@ class GoogleFlightsProvider:
         self._flight_cache = flight_cache
         self._flight_cache_resolved = flight_cache is not None
         self.cache_ttl = cache_ttl_seconds
-        self.min_interval_secs = float(min_interval_secs)
+        self.min_interval_secs = _min_interval_from_env() if min_interval_secs is None else float(min_interval_secs)
         self.blocked_cooldown_secs = float(blocked_cooldown_secs)
         self.on_health_change = on_health_change
         self.on_threshold_alert = on_threshold_alert
@@ -1099,6 +1119,7 @@ class GoogleFlightsProvider:
             GoogleFlightsProvider._stats_l2_hits = 0
             GoogleFlightsProvider._stats_blocked = 0
             GoogleFlightsProvider._stats_failed = 0
+            GoogleFlightsProvider._stats_refused = 0
             GoogleFlightsProvider._page_history.clear()
             GoogleFlightsProvider._threshold_alert_active = False
             GoogleFlightsProvider._threshold_callbacks.clear()
@@ -1211,6 +1232,7 @@ class GoogleFlightsProvider:
                 "l2_hits": cls._stats_l2_hits,
                 "blocked": cls._stats_blocked,
                 "failed": cls._stats_failed,
+                "refused": cls._stats_refused,
             }
 
     @classmethod
@@ -1219,7 +1241,10 @@ class GoogleFlightsProvider:
         now = time.monotonic()
         with GoogleFlightsProvider._shared_lock:
             start = max(now, GoogleFlightsProvider._next_launch_at)
-            GoogleFlightsProvider._next_launch_at = start + max(0.0, float(min_interval))
+            gap = max(0.0, float(min_interval))
+            # Human pace: up to 20% extra, so page loads are not evenly spaced (5 s -> 5-6 s)
+            gap += random.uniform(0.0, gap * LAUNCH_JITTER_SHARE)
+            GoogleFlightsProvider._next_launch_at = start + gap
         delay = start - now
         if delay > 0:
             time.sleep(delay)
@@ -1250,6 +1275,7 @@ class GoogleFlightsProvider:
                 "l2_hits": GoogleFlightsProvider._stats_l2_hits,
                 "blocked": GoogleFlightsProvider._stats_blocked,
                 "failed": GoogleFlightsProvider._stats_failed,
+                "refused": GoogleFlightsProvider._stats_refused,
             }
         return {
             "healthy": failures < UNHEALTHY_AFTER,
@@ -1524,6 +1550,8 @@ class GoogleFlightsProvider:
             return raw_results
 
         if self._cooldown_remaining() > 0:
+            with GoogleFlightsProvider._shared_lock:
+                GoogleFlightsProvider._stats_refused += 1
             self._finish_search(meta, "blocked_cooldown", 0, None, "live search refused during block cooldown")
             return raw_results
 
