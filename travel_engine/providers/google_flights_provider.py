@@ -990,17 +990,33 @@ _BLOCKED_MARKERS = (
     "before you continue to google",    # consent wall (assumed)
     "google'a gitmeden once",           # consent wall, Turkish (assumed)
 )
+# Google's transient load failure in the results section. Seen live on an hl=tr page as
+# "Arama sonuçları | Hiçbir sonuç yok. | Maalesef bir sorun oluştu. | Yeniden yükle": it also carries
+# the "Hiçbir sonuç yok" no-results text, so it must be told apart before the no-results check.
+# Reloading the same address usually brings the cards back.
+_GOOGLE_ERROR_MARKERS = (
+    "maalesef bir sorun olustu",        # "Maalesef bir sorun oluştu." (verified live)
+    "something went wrong",             # English counterpart: exact wording NOT verified (assumed)
+)
 
 
 def _fold(text: str) -> str:
     return normalize_turkish(text).lower()
 
 
+def is_google_error_page(body_text: str) -> bool:
+    """True when the page text carries Google's transient "something went wrong" results error."""
+    text = _fold(body_text or "")
+    return any(marker in text for marker in _GOOGLE_ERROR_MARKERS)
+
+
 def classify_page(url: str, body_text: str, card_count: int, parsed_count: int) -> str:
     """Classify a loaded Google Flights results page.
 
-    Returns one of: "ok", "no_flights", "parse_error", "empty_page", "blocked".
-    ("error" and "unavailable" are decided by the caller: exception / Playwright missing.)
+    Returns one of: "ok", "no_flights", "parse_error", "empty_page", "blocked", "error".
+    "error" here is Google's transient results error page (no cards, "Maalesef bir sorun oluştu"),
+    still showing after the one reload _scrape_page makes: a failed read, never "no flights".
+    (Elsewhere "error" and "unavailable" are decided by the caller: exception / Playwright missing.)
     """
     url_l = (url or "").lower()
     if "/sorry/" in url_l:
@@ -1012,6 +1028,8 @@ def classify_page(url: str, body_text: str, card_count: int, parsed_count: int) 
     text = _fold(body_text or "")
     if "consent.google" in url_l or any(marker in text for marker in _BLOCKED_MARKERS):
         return "blocked"
+    if any(marker in text for marker in _GOOGLE_ERROR_MARKERS):
+        return "error"
     if any(marker in text for marker in _NO_RESULTS_MARKERS):
         return "no_flights"
     return "empty_page"
@@ -1659,6 +1677,15 @@ class GoogleFlightsProvider:
             logger.warning("Search error: %s", e)
             state["error_detail"] = f"{type(e).__name__}: {e}"
 
+    @staticmethod
+    def _wait_for_cards(page: Any) -> bool:
+        """Wait up to 6 s for flight cards; False when the wait timed out or failed."""
+        try:
+            page.wait_for_selector("li.pIav2d", timeout=6000)
+        except Exception:
+            return False
+        return True
+
     def _scrape_page(self, context: Any, state: Dict[str, Any], google_url: str,
                      is_one_way: bool, cal_key: str, now_ts: float, want_calendar: bool = True) -> None:
         page = context.new_page()
@@ -1678,10 +1705,23 @@ class GoogleFlightsProvider:
             pass
 
         # Wait for flight cards to be present first
-        try:
-            page.wait_for_selector("li.pIav2d", timeout=6000)
-        except Exception:
-            pass
+        cards_seen = self._wait_for_cards(page)
+
+        # Google sometimes answers with a transient error in the results section instead of cards
+        # ("Maalesef bir sorun oluştu. | Yeniden yükle"). Reload the same address ONCE and wait again.
+        # The reload happens inside this search's browser slot and is not a separate search: it does not
+        # take another google_budget unit, does not wait for another launch slot, and does not add to
+        # page_loads; its time is included in this search's page duration. Still on the error page after
+        # the reload -> classify_page reports "error" (not cached, never "no_flights").
+        if not cards_seen:
+            try:
+                first_body = page.inner_text("body")
+            except Exception:
+                first_body = ""
+            if is_google_error_page(first_body):
+                logger.info("Google Flights showed its results error page; reloading once: %s", google_url)
+                page.reload(wait_until="domcontentloaded", timeout=25000)
+                self._wait_for_cards(page)
 
         # Extract Real Google Flights Calendar Lowest Prices. Skipped when this route's calendar is still
         # fresh (want_calendar False): the calendar costs about 2 s of browser work per search.
