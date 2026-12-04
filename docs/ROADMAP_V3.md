@@ -6,7 +6,7 @@ Aralık 2026 kod tabanı incelemesinin sonucu. `ROADMAP_V2.md` "tek kullanıcı,
 
 | Katman | Durum |
 |---|---|
-| Rota motoru | Güçlü: bütçeli arama, kıl payı seçenekler, zengin tanılama. `route_engine.py` tek dosyada ~3200 satır; eski motor (`multimodal_router`) hâlâ `/ara` ve klasik takipte çalışıyor. |
+| Rota motoru | Güçlü: bütçeli arama, kıl payı seçenekler, zengin tanılama. `route_engine.py` tek dosyada ~3200 satır. Tek motor: eski çok modlu yönlendirici ve planlayıcının eski yolu kaldırıldı; `/ara` ve klasik takibin çok modlu kısmı da rota motorunu (`TripPlanner.plan_trip`) kullanıyor (Faz 1). |
 | Uçuş verisi | Tek kaynak Google Flights kazıması; günde 300 sayfa kotası, tek tarayıcı, yedek yok. |
 | Kara yolu | RegioJet, FlixBus, Trenitalia, obilet belgesiz uçlar; ortak arayüz yok; statik tablo sabit ₺. |
 | Takip ve Telegram | Çalışıyor; Faz 0'da uyarı kaybı senaryoları kapatıldı. |
@@ -32,7 +32,7 @@ Faz 0'dan kalan açıklar:
 5. `include_multimodal: null` veya `""` artık `true` sayılıyor (`server_v2.py` `_flag_field`); istemci böyle göndermiyor ama sözleşme netleşmeli.
 6. CI'da lint, kapsam ve tarayıcılı duman testi yok.
 
-Düşük öncelikli bilinen sorunlar: statik tablolar sabit ₺; tam hizmet havayollarında bagaj "kesin 0 ₺" sayılıyor; eski motor uçuş süresini saat dilimi farkını yok sayarak hesaplıyor.
+Düşük öncelikli bilinen sorunlar: statik tablolar sabit ₺; tam hizmet havayollarında bagaj "kesin 0 ₺" sayılıyor. (Eski motorun uçuş süresini saat dilimi farkını yok sayarak hesaplaması sorunu, motor Faz 1'de kaldırılınca kapandı; rota motoru süreleri UTC anlarından hesaplar.)
 
 ## Ürün olmanın önündeki yapısal engeller
 

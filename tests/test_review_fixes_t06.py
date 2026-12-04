@@ -244,7 +244,6 @@ class ReviewFixesT06Tests(unittest.TestCase):
 
     def test_side_routes_off_drops_ground_near_misses(self):
         """Fix 5: include_side_routes=False iken near_misses'teki kind == 'ground' atılır."""
-        planner = TripPlanner(FakeFlights(), FakeGround())
         mock_engine = MagicMock()
         mock_engine.search.return_value = {
             "options": [],
@@ -263,7 +262,7 @@ class ReviewFixesT06Tests(unittest.TestCase):
             ],
             "query": {},
         }
-        planner.route_engine = mock_engine
+        planner = TripPlanner(FakeFlights(), route_engine=mock_engine)
         all_options, result = planner._search_with_engine(
             "Vienna", "Budapest", ["2026-10-28"],
             arrive_by="2026-10-28T12:00",
@@ -279,14 +278,6 @@ class ReviewFixesT06Tests(unittest.TestCase):
             checked_bag=False,
         )
         self.assertEqual(result.get("near_misses"), [], "include_side_routes=False iken ground near miss atılmalı")
-
-    def test_legacy_warns_on_via_on_date(self):
-        """Fix 6: route_engine yokken (_plan_legacy) via_on_date verilirse uyarı verilir."""
-        planner = TripPlanner(FakeFlights(), FakeGround(), route_engine=None)
-        res = planner.plan_trip("ATH", "PRG", ["2026-10-28"], via="SKG", via_on_date={"SKG": "2026-10-28"})
-        warnings = res.get("warnings") or []
-        expected_msg = "Tarih kuralı (via_on_date) bu arama kipinde uygulanmadı."
-        self.assertIn(expected_msg, warnings)
 
 
 if __name__ == "__main__":

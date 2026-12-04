@@ -4,8 +4,6 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from travel_engine.geo_clusters import GeoClusterRegistry
-from travel_engine.multimodal_router import MultiModalRouter
 from travel_engine.price_history import PriceHistoryManager
 from travel_engine.providers import google_flights_provider as gfp
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
@@ -107,39 +105,8 @@ class ScheduledSegmentEstimateTests(unittest.TestCase):
             self.assertTrue(seg.is_estimated)
 
 
-class StubFlightProvider:
-    """Flights shaped like GoogleFlightsProvider output: 'times', 'airline', 'total_price_try'."""
-
-    def search_flights(self, origin, destination, departure_date, return_date=None, trip_type="oneway"):
-        dest = destination.upper()
-        if "VIE" in dest:
-            return [{"airline": "Aegean", "times": "09:30 – 11:45", "total_price_try": 3500.0}]
-        if "PRG" in dest or "PRAGUE" in dest:
-            return [{"airline": "Aegean", "times": "09:00 – 10:45", "total_price_try": 11500.0}]
-        return []
-
-
-class MultiModalEstimateTests(unittest.TestCase):
-    def setUp(self):
-        registry = GeoClusterRegistry()
-        self.router = MultiModalRouter(
-            flight_provider=StubFlightProvider(),
-            rail_provider=RailBusProvider(registry),
-            geo_registry=registry,
-        )
-
-    def test_segment_flags_and_journey_flag(self):
-        result = self.router.search_multimodal(origin="Athens", destination="Prague", date="2026-10-25")
-        self.assertTrue(result["has_multimodal"])
-        for route in result["multimodal_routes"]:
-            flight, transfer, ground = route["segments"]
-            self.assertEqual(flight["type"], "flight")
-            self.assertFalse(flight["is_estimated"])
-            self.assertEqual(transfer["type"], "transfer")
-            self.assertTrue(transfer["is_estimated"])
-            self.assertIn(ground["type"], ("train", "bus"))
-            self.assertTrue(ground["is_estimated"])
-            self.assertTrue(route["has_estimated_segments"])
+# MultiModalEstimateTests (old router segment flags) moved to tests/test_route_engine_ranking.py
+# (DataFlagTests) when the old router was removed.
 
 
 class CalendarTTLTests(unittest.TestCase):

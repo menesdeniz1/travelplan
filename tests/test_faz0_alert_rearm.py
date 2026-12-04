@@ -364,11 +364,10 @@ class TestClassicWatch(unittest.TestCase):
         self.assertEqual(len(notifier.get_alerts()), 1)
         self.assertEqual(watch.last_alert_price, 5000.0)
 
-    def _mm_result(self, price, savings=0.0):
-        return {"has_multimodal": True, "multimodal_routes": [{
-            "total_price_try": price, "savings_try": savings, "total_duration_mins": 300,
-            "route_id": "r1", "segments": [],
-        }]}
+    def _mm_plan(self, price):
+        option = {"kind": "side_route", "true_total_try": price, "unknown_price_legs": 0,
+                  "duration_mins": 300, "legs": []}
+        return {"options": [option], "cheapest_side_route": option}
 
     def test_multimodal_rearm_and_retry(self):
         notifier = _make_real_notifier(self.tmpdir, telegram=True)
@@ -381,9 +380,9 @@ class TestClassicWatch(unittest.TestCase):
             return (len(sent) != 2, "")   # the second Telegram send fails
 
         with mock.patch.object(notifier, "_post_telegram", side_effect=post), \
-                mock.patch.object(daemon.multimodal_router, "search_multimodal") as mm:
+                mock.patch.object(daemon, "trip_planner") as planner:
             for price in (5000.0, 9500.0, 5500.0, 5500.0, 5500.0):
-                mm.return_value = self._mm_result(price)
+                planner.plan_trip.return_value = self._mm_plan(price)
                 daemon.scan_watch(watch)
 
         # 5000 sent; 9500 re-arms; 5500 fails; 5500 retried and sent; then nothing new

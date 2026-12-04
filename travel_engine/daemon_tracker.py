@@ -24,7 +24,6 @@ from .geo_clusters import GeoClusterRegistry
 from .providers.rail_bus_provider import RailBusProvider
 from .providers.base import FlightProvider, GroundProvider
 from .providers.live_rail_provider import LiveRailProvider
-from .multimodal_router import MultiModalRouter
 
 logger = logging.getLogger("DaemonTracker")
 
@@ -374,11 +373,6 @@ class DaemonTracker:
                 timetable_maps_provider=GoogleMapsTransitProvider(),
                 bus_from_price_provider=ObiletFromPrices(),
             )
-        self.multimodal_router = MultiModalRouter(
-            flight_provider=self.provider,
-            rail_provider=self.rail_provider,
-            geo_registry=self.geo_registry,
-        )
 
     def _state_lock(self):
         """Lock guarding watch field mutations and saves (the tracker's RLock)."""
@@ -803,87 +797,18 @@ class DaemonTracker:
             else:
                 self._confirm_claim(watch, "last_alert_price", alert_claim)
 
-        # Check Multi-Modal opportunities if enabled for this watch
+        # Check Multi-Modal opportunities if enabled for this watch: the route engine (through the
+        # trip planner) on the departure date; the cheapest side route is the multimodal price.
         if getattr(watch, "include_multimodal", True):
-            try:
-                prefetched = [cheapest] if cheapest else None
-                # Network search: the state lock must NOT be held here.
-                mm_res = self.multimodal_router.search_multimodal(
-                    origin=watch.origin,
-                    destination=watch.destination,
-                    date=dep_date,
-                    prefetched_direct_flights=prefetched,
-                )
-                if mm_res and mm_res.get("has_multimodal") and mm_res.get("multimodal_routes"):
-                    best_mm = mm_res["multimodal_routes"][0]
-                    mm_price = float(best_mm["total_price_try"])
-                    mm_savings = float(best_mm.get("savings_try", 0))
-
-                    mm_qualifies = mm_price <= watch.target_budget_try or (mm_savings > 1000.0 and mm_price < current_price)
-                    if not mm_qualifies:
-                        # Re-arm: a multimodal price seen outside the alert condition clears the last
-                        # multimodal alert, so the next qualifying price alerts again.
-                        with self._state_lock():
-                            if getattr(watch, "last_mm_alert_price", None) is not None:
-                                setattr(watch, "last_mm_alert_price", None)
-                    if mm_qualifies:
-                        logger.info(
-                            f"🚆 MultiModal Opportunity found for {watch.id}: {mm_price:,.0f} TL (Savings: {mm_savings:,.0f} TL)"
-                        )
-                        dur_h = best_mm["total_duration_mins"] // 60
-                        dur_m = best_mm["total_duration_mins"] % 60
-                        dur_str = f"{dur_h} sa. {dur_m} dk."
-
-                        steps = []
-                        for s in best_mm.get("segments", []):
-                            stype = s.get("type", "")
-                            if stype == "flight":
-                                steps.append(f"  ✈️ Uçuş: {s.get('operator')} ({s.get('from')} ➔ {s.get('to')}) {s.get('departure_time')}-{s.get('arrival_time')}")
-                            elif stype == "transfer":
-                                steps.append(f"  🔄 Transfer: {s.get('from')} ➔ {s.get('to')}")
-                            elif stype in ("train", "bus"):
-                                steps.append(f"  🚆 Tren: {s.get('operator')} ({s.get('from')} ➔ {s.get('to')}) {s.get('departure_time')}-{s.get('arrival_time')}")
-
-                        steps_summary = "\n".join(steps)
-
-                        with self._state_lock():
-                            last_mm_price = getattr(watch, "last_mm_alert_price", None)
-                            prev_mm_at = getattr(watch, "last_mm_alert_at", None)
-                            should_notify_mm = (last_mm_price is None) or (mm_price < last_mm_price)
-                            if should_notify_mm:
-                                mm_claim = self._register_claim(watch, "last_mm_alert_price", mm_price,
-                                                            last_mm_price, prev_mm_at)
-                                setattr(watch, "last_mm_alert_price", mm_price)
-                                setattr(watch, "last_mm_alert_at", datetime.now(timezone.utc).isoformat())
-
-                        if should_notify_mm:
-                            telegram_configured = self._telegram_configured()
-                            mm_kwargs = dict(
-                                origin=watch.origin,
-                                destination=watch.destination,
-                                multimodal_price=mm_price,
-                                target_budget=watch.target_budget_try,
-                                savings_vs_direct=mm_savings,
-                                journey_duration_str=dur_str,
-                                segments_summary=steps_summary,
-                                departure_date=dep_date,
-                                route_id=best_mm.get("route_id", ""),
-                            )
-                            if telegram_configured:
-                                mm_kwargs["dedupe_key"] = f"watch:{watch.id}:mm:{dep_date}"
-                            mm_alert = self.notifier.send_multimodal_alert(**mm_kwargs)
-                            if self._telegram_failed(telegram_configured, mm_alert):
-                                logger.warning(f"Telegram send failed for multimodal alert of {watch.id}; will retry next scan")
-                                self._release_watch_claim(watch, "last_mm_alert_price", "last_mm_alert_at",
-                                                          mm_price, last_mm_price, prev_mm_at, mm_claim)
-                            else:
-                                self._confirm_claim(watch, "last_mm_alert_price", mm_claim)
-                            alert_result = alert_result or mm_alert
-                        else:
-                            logger.info(f"Skipping duplicate multimodal alert for {watch.id} (already alerted at {last_mm_price} TL)")
-                        triggered = True
-            except Exception as e:
-                logger.error(f"Error checking multimodal for {watch.id}: {e}")
+            if self.trip_planner is None:
+                logger.info(f"Multimodal check for {watch.id} skipped: no trip planner configured")
+            else:
+                try:
+                    mm_triggered, mm_alert = self._scan_classic_multimodal(watch, dep_date, current_price)
+                    alert_result = alert_result or mm_alert
+                    triggered = triggered or mm_triggered
+                except Exception as e:
+                    logger.error(f"Error checking multimodal for {watch.id}: {e}")
 
         with self._state_lock():
             if self.tracker:
@@ -901,6 +826,91 @@ class DaemonTracker:
             "triggered": triggered,
             "alert": alert_result,
         }
+
+    def _scan_classic_multimodal(
+        self, watch: TripWatch, dep_date: str, current_price: float | None,
+    ) -> tuple[bool, Dict[str, Any] | None]:
+        """Multimodal opportunity of a classic watch (no trip_query). Returns (triggered, alert or None).
+
+        Searches with the trip planner (route engine) on the departure date only. The multimodal price
+        is the one the trip-watch path uses for side routes: the cheapest side route, with the same
+        handling of options whose prices are unknown (_option_price). Alert rule, re-arm, claim and
+        dedupe are the classic ones (last_mm_alert_price / last_mm_alert_at).
+        """
+        # Network search: the state lock must NOT be held here.
+        plan = self.trip_planner.plan_trip(
+            origin=watch.origin,
+            destination=watch.destination,
+            depart_dates=[dep_date],
+        ) or {}
+        mm_option = (plan.get("cheapest_side_route_priced") or plan.get("cheapest_side_route")
+                     or plan.get("best_side_route"))
+        mm_price = _option_price(mm_option)
+        if mm_price is None:
+            return False, None
+        mm_savings = (current_price - mm_price) if current_price is not None else 0.0
+
+        mm_qualifies = mm_price <= watch.target_budget_try or (
+            current_price is not None and mm_savings > 1000.0 and mm_price < current_price)
+        if not mm_qualifies:
+            # Re-arm: a multimodal price seen outside the alert condition clears the last
+            # multimodal alert, so the next qualifying price alerts again.
+            with self._state_lock():
+                if getattr(watch, "last_mm_alert_price", None) is not None:
+                    setattr(watch, "last_mm_alert_price", None)
+            return False, None
+
+        logger.info(
+            f"🚆 MultiModal Opportunity found for {watch.id}: {mm_price:,.0f} TL (Savings: {mm_savings:,.0f} TL)"
+        )
+        with self._state_lock():
+            last_mm_price = getattr(watch, "last_mm_alert_price", None)
+            prev_mm_at = getattr(watch, "last_mm_alert_at", None)
+            should_notify_mm = (last_mm_price is None) or (mm_price < last_mm_price)
+            if should_notify_mm:
+                mm_claim = self._register_claim(watch, "last_mm_alert_price", mm_price,
+                                                last_mm_price, prev_mm_at)
+                setattr(watch, "last_mm_alert_price", mm_price)
+                setattr(watch, "last_mm_alert_at", datetime.now(timezone.utc).isoformat())
+
+        if not should_notify_mm:
+            logger.info(f"Skipping duplicate multimodal alert for {watch.id} (already alerted at {last_mm_price} TL)")
+            return True, None
+
+        telegram_configured = self._telegram_configured()
+        mm_kwargs = self._classic_mm_alert_kwargs(watch, mm_option, mm_price, mm_savings, dep_date)
+        if telegram_configured:
+            mm_kwargs["dedupe_key"] = f"watch:{watch.id}:mm:{dep_date}"
+        mm_alert = self.notifier.send_multimodal_alert(**mm_kwargs)
+        if self._telegram_failed(telegram_configured, mm_alert):
+            logger.warning(f"Telegram send failed for multimodal alert of {watch.id}; will retry next scan")
+            self._release_watch_claim(watch, "last_mm_alert_price", "last_mm_alert_at",
+                                      mm_price, last_mm_price, prev_mm_at, mm_claim)
+        else:
+            self._confirm_claim(watch, "last_mm_alert_price", mm_claim)
+        return True, mm_alert
+
+    @staticmethod
+    def _classic_mm_alert_kwargs(
+        watch: TripWatch, option: Dict[str, Any], price: float, savings: float, dep_date: str,
+    ) -> Dict[str, Any]:
+        """send_multimodal_alert arguments of a classic watch from a planner side-route option."""
+        legs = [l for l in (option.get("legs") or []) if isinstance(l, dict)]
+        kwargs = dict(
+            origin=watch.origin,
+            destination=watch.destination,
+            multimodal_price=price,
+            target_budget=watch.target_budget_try,
+            savings_vs_direct=savings,
+            journey_duration_str=_format_duration(option.get("duration_mins")),
+            segments_summary="\n".join(f"  {_segment_line(l)}" for l in legs),
+            departure_date=dep_date,
+            route_id="",
+        )
+        note = _extras_note(option)
+        if note:
+            kwargs["note"] = note
+        return kwargs
 
     def scan_all_watches(self) -> List[Dict[str, Any]]:
         """Scan all active watches and return scan summaries."""
@@ -1029,6 +1039,12 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     daemon = DaemonTracker()
+    # Standalone runs build the planner the server would pass in: the route engine is the only search
+    # engine, used by trip watches and by the multimodal check of classic watches.
+    from .route_engine import RouteEngine
+    from .trip_planner import TripPlanner
+    daemon.trip_planner = TripPlanner(
+        daemon.provider, route_engine=RouteEngine(daemon.provider, daemon.rail_provider))
 
     if args.once:
         print("[Daemon] Running single scan pass...")

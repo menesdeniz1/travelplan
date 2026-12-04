@@ -392,23 +392,28 @@ class _FlightProvider:
         }]
 
 
-class _MultimodalRouter:
-    """MultiModalRouter stand-in: one flight + train route at the current price."""
+class _SideRoutePlanner:
+    """TripPlanner stand-in for a classic watch's multimodal check: one flight + train side route at the
+    current price, in the planner's option shape."""
 
     def __init__(self):
         self.price = None
 
-    def search_multimodal(self, origin, destination, date, prefetched_direct_flights=None):
-        return {"has_multimodal": True, "multimodal_routes": [{
-            "route_id": "ath-vie-prg", "total_price_try": self.price, "savings_try": 0.0,
-            "total_duration_mins": 420,
-            "segments": [
+    def plan_trip(self, origin, destination, depart_dates, **kwargs):
+        day = depart_dates[0]
+        option = {
+            "kind": "side_route", "true_total_try": self.price, "unknown_price_legs": 0,
+            "price_complete": True, "duration_mins": 420,
+            "depart_at": f"{day}T09:00", "arrive_at": f"{day}T17:00",
+            "legs": [
                 {"type": "flight", "operator": "Ryanair", "from": "ATH", "to": "VIE",
-                 "departure_time": "09:00", "arrival_time": "11:15"},
+                 "depart_at": f"{day}T09:00", "arrive_at": f"{day}T11:15"},
                 {"type": "train", "operator": "RegioJet", "from": "VIE", "to": "PRG",
-                 "departure_time": "13:00", "arrival_time": "17:00"},
+                 "depart_at": f"{day}T13:00", "arrive_at": f"{day}T17:00"},
             ],
-        }]}
+        }
+        return {"options": [option], "cheapest_side_route_priced": option, "cheapest_side_route": option,
+                "best_side_route": option}
 
 
 class TestClassicDirectClaimRace(_RaceScenarios, _RaceBase):
@@ -437,14 +442,14 @@ class TestClassicMultimodalClaimRace(_RaceScenarios, _RaceBase):
     """Classic watch, multimodal route: last_mm_alert_price / last_mm_alert_at (_release_watch_claim)."""
 
     def make_daemon(self):
-        daemon = DaemonTracker(tracker=self.tracker, notifier=self.notifier, provider=self.provider,
-                               rail_provider=mock.Mock())
-        daemon.multimodal_router = self.router
-        return daemon
+        return DaemonTracker(tracker=self.tracker, notifier=self.notifier, provider=self.provider,
+                             rail_provider=mock.Mock(), trip_planner=self.planner)
 
     def setUp(self):
-        self.provider = _FlightProvider(20000.0)    # the direct flight stays over the budget
-        self.router = _MultimodalRouter()
+        # The direct flight stays over the budget, and close enough to OVER that an OVER side route
+        # saves less than 1000 TRY (so OVER re-arms, as with the earlier zero-savings router stand-in).
+        self.provider = _FlightProvider(12500.0)
+        self.planner = _SideRoutePlanner()
         super().setUp()
 
     def make_watch(self):
@@ -452,7 +457,7 @@ class TestClassicMultimodalClaimRace(_RaceScenarios, _RaceBase):
                                       departure_date="2027-03-10", include_multimodal=True)
 
     def set_price(self, price):
-        self.router.price = price
+        self.planner.price = price
 
     def claim_state(self, watch):
         return watch.last_mm_alert_price, watch.last_mm_alert_at

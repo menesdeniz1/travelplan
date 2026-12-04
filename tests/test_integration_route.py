@@ -104,7 +104,7 @@ def make_planner(table=None, segments=None, search_log=None):
     flights = FakeFlights(table if table is not None else MILANO_BARCELONA)
     engine = RouteEngine(flights, FakeGround(segments or GIRONA_SEGMENTS), airport_db=AirportDB.load_default(),
                          costs=FakeCosts())
-    planner = TripPlanner(flights, None, route_engine=engine, search_log=search_log)
+    planner = TripPlanner(flights, route_engine=engine, search_log=search_log)
     return planner, flights
 
 
@@ -196,7 +196,7 @@ class StationNamesThroughPlannerTests(unittest.TestCase):
                         origin_station_name="Wien Hbf", dest_station_name="Praha hl.n.")
         ground = FakeGround({("Viyana", "Prag"): [named]})
         engine = RouteEngine(FakeFlights({}), ground, airport_db=AirportDB.load_default(), costs=FakeCosts())
-        planner = TripPlanner(FakeFlights({}), None, route_engine=engine)
+        planner = TripPlanner(FakeFlights({}), route_engine=engine)
         result = planner.plan_trip("Viyana", "Prag", [DAY], include_side_routes=True)
         train = next(leg for option in result["options"] for leg in option["legs"] if leg["type"] == "train")
         self.assertEqual(train["origin_station_name"], "Wien Hbf")

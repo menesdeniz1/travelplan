@@ -167,7 +167,7 @@ from travel_engine.airports import Airport, AirportDB, _city_table_country, have
 from travel_engine.providers.base import FlightProvider, GroundProvider
 from travel_engine.providers.rail_bus_provider import DEFAULT_MAPS_BUDGET, MapsBudget
 from travel_engine.trace import SearchTrace
-from travel_engine.multimodal_router import (
+from travel_engine.journey_common import (
     DEFAULT_TIME_VALUE_TRY_PER_HOUR,
     NIGHT_WAIT_MIN_OVERLAP_MINS,
     NIGHT_WAIT_PENALTY_TRY,

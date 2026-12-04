@@ -38,7 +38,6 @@ from travel_engine.providers.obilet_fares import ObiletFromPrices
 from travel_engine.providers.obilet_schedule import ObiletScheduleProvider
 from travel_engine.providers.trenitalia_provider import TrenitaliaProvider
 from travel_engine.providers.google_hotels_provider import GoogleHotelsProvider
-from travel_engine.multimodal_router import MultiModalRouter
 from travel_engine.replay import wrap_flight_provider, wrap_ground_provider
 from travel_engine.route_engine import RouteEngine
 from travel_engine.observations import ObservationStore
@@ -255,7 +254,7 @@ price_history_mgr = PriceHistoryManager(storage_path=os.path.join(BASE_DIR, "pri
 geo_registry = GeoClusterRegistry()
 # One ground-source provider for the whole process: priced live sources (RegioJet, FlixBus, Trenitalia),
 # Transitous (opt-in), Google Maps as the fallback when those return nothing, obilet fare hints, and the
-# estimate table elsewhere. The router, route engine, trip planner and the daemon all share it, so
+# estimate table elsewhere. The route engine, trip planner and the daemon all share it, so
 # /api/health reports the health of the sources they actually use.
 rail_provider = RailBusProvider(
     geo_registry,
@@ -271,11 +270,6 @@ rail_provider = RailBusProvider(
 )
 google_flights_provider = wrap_flight_provider(google_flights_provider)
 rail_provider = wrap_ground_provider(rail_provider)
-multimodal_router = MultiModalRouter(
-    flight_provider=google_flights_provider,
-    rail_provider=rail_provider,
-    geo_registry=geo_registry,
-)
 google_hotels_provider = GoogleHotelsProvider()
 # Chain engine behind every trip path: flights, ground legs (rail/bus) and airport transfers
 route_engine = RouteEngine(
@@ -285,11 +279,9 @@ route_engine = RouteEngine(
     hotel_provider=google_hotels_provider,
     observations=observations,
 )
-# Built after the router so the legacy path can use the same flight provider and geo registry
+# The route engine is the only search engine: /api/trip-search, Telegram /ara and /gezi, and watch scans
 trip_planner = TripPlanner(
     google_flights_provider,
-    multimodal_router,
-    geo_registry,
     route_engine=route_engine,
     search_log=search_log,
 )
@@ -1426,7 +1418,6 @@ if __name__ == "__main__":
     telegram_commands = TelegramCommandBot(
         notifier,
         google_flights_provider,
-        multimodal_router,
         tracker=tracker,
         trip_planner=trip_planner,
         health_provider=google_flights_provider,

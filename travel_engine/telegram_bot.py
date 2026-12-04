@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from travel_engine.providers.base import FlightProvider
 from travel_engine.tour_explore import format_nights_line
+from travel_engine.trip_planner import ENGINE_MAX_RESULTS
 
 logger = logging.getLogger(__name__)
 
@@ -598,14 +599,6 @@ def _display_date(iso: str) -> str:
         return str(iso)
 
 
-def _flight_times(flight: Dict[str, Any]) -> str:
-    dep = flight.get("departure_time")
-    arr = flight.get("arrival_time")
-    if dep and arr:
-        return f"{dep}–{arr}"
-    return str(flight.get("times") or "").strip()
-
-
 def _locative(city: str) -> str:
     name = (city or "").strip()
     if not name:
@@ -688,117 +681,6 @@ def _segment_text(segment: Dict[str, Any]) -> str:
     return res
 
 
-def _route_block(index: int, journey: Dict[str, Any], direct_price: Optional[float]) -> str:
-    segments = [s for s in (journey.get("segments") or []) if isinstance(s, dict)]
-    chain = " · ".join(_segment_text(s) for s in segments if s.get("type") != "transfer")
-
-    total_value = journey.get("true_total_try", journey.get("total_price_try"))
-    total_line = f"💰 <b>{_money(total_value)}</b>"
-    if direct_price is not None:
-        try:
-            savings = direct_price - float(total_value)
-        except (TypeError, ValueError):
-            savings = 0.0
-        if savings > 0:
-            total_line += f" (direkte göre <code>+{savings:,.0f} ₺</code> tasarruf)"
-    if journey.get("estimated_hotel_try"):
-        total_line += f" · otel ~{_money(journey.get('estimated_hotel_try'))} dahil"
-
-    details = [f"⏱ {_duration(journey.get('total_duration_mins'))}"]
-    if journey.get("night_wait"):
-        wait = journey.get("night_wait_mins")
-        details.append("🌙 gece beklemesi" + (f" ({_duration(wait)})" if wait else ""))
-    try:
-        day_offset = int(journey.get("arrival_day_offset") or 0)
-    except (TypeError, ValueError):
-        day_offset = 0
-    if day_offset > 0:
-        details.append(f"+{day_offset} gün")
-    if any(s.get("is_estimated") for s in segments if s.get("type") not in ("flight", "transfer")):
-        details.append("⚠️ tren saatleri tahmini")
-
-    nights_str = format_nights_line(journey)
-    nights_line = f"\n    {nights_str}" if nights_str else ""
-    return (
-        f"<b>{index}.</b> {chain}\n"
-        f"    {total_line} · {' · '.join(details)}{nights_line}"
-    )
-
-
-def format_results(
-    origin: str,
-    destination: str,
-    date: str,
-    direct_flights: List[Dict[str, Any]],
-    mm_result: Optional[Dict[str, Any]],
-    limit: int = 3,
-) -> str:
-    """Build the Telegram HTML result message (always under 4000 characters)."""
-    lines: List[str] = [
-        f"🔎 <b>{_e(origin)} ➔ {_e(destination)}</b> · {_e(_display_date(date))}",
-        "",
-    ]
-
-    # Cheapest direct flight
-    candidates = [f for f in (direct_flights or []) if isinstance(f, dict)]
-    cheapest = min(candidates, key=lambda f: _price(f.get("total_price_try")), default=None)
-    if cheapest is None and mm_result:
-        cheapest = mm_result.get("cheapest_direct_flight") or None
-    direct_price: Optional[float] = None
-    if cheapest is not None:
-        direct_price = _price(cheapest.get("total_price_try"))
-        if direct_price == float("inf"):
-            direct_price = None
-        stops = "" if cheapest.get("is_direct", True) else " (aktarmalı)"
-        lines.append(
-            f"✈️ <b>En ucuz direkt:</b> {_e(cheapest.get('airline'))}{stops} · "
-            f"{_e(_flight_times(cheapest))} · <b>{_money(cheapest.get('total_price_try'))}</b>"
-        )
-        if cheapest.get("duration"):
-            lines.append(f"    ⏱ {_e(cheapest.get('duration'))}")
-        url = cheapest.get("google_flights_url")
-        if isinstance(url, str) and url.startswith("https://"):
-            lines.append(f'    🔗 <a href="{html.escape(url, quote=True)}">Google Flights</a>')
-    else:
-        lines.append("✈️ Direkt uçuş bulunamadı.")
-
-    # Side routes
-    lines.append("")
-    if mm_result is None:
-        lines.append("🚆 Yan rota araması tamamlanamadı.")
-    else:
-        routes = [r for r in (mm_result.get("multimodal_routes") or []) if isinstance(r, dict)]
-        if not routes:
-            lines.append("🚆 Yan rota bulunamadı.")
-        else:
-            lines.append("🚆 <b>Yan rota önerileri</b>")
-            lines.append("")
-            shown = 0
-            footer_len = 200  # room for the note and the "more routes" line
-            body_len = sum(len(l) + 1 for l in lines)
-            for journey in routes[: max(0, limit)]:
-                block = _route_block(shown + 1, journey, direct_price)
-                if body_len + len(block) + footer_len > MAX_MESSAGE_CHARS:
-                    break
-                lines.append(block)
-                lines.append("")
-                body_len += len(block) + 2
-                shown += 1
-            remaining = len(routes) - shown
-            if remaining > 0:
-                lines.append(f"… {remaining} rota daha (mesaj kısaltıldı)")
-
-    lines.append("")
-    lines.append(
-        "ℹ️ <i>Her segment ayrı bilet olarak alınır. Bir aksama olursa bağlantı "
-        "kaçabilir; aktarma sürelerini kendiniz kontrol edin.</i>"
-    )
-    text = "\n".join(lines)
-    if len(text) > MAX_MESSAGE_CHARS:
-        text = text[: MAX_MESSAGE_CHARS - 1].rsplit("\n", 1)[0] + "\n…"
-    return text
-
-
 def _fit(text: str) -> str:
     """Keep a message under Telegram's limit, cutting at a line boundary."""
     if len(text) <= MAX_MESSAGE_CHARS:
@@ -848,6 +730,10 @@ ADVICE_LABEL = {"al": "şimdi al", "bekle": "bekle", "belirsiz": "belirsiz"}
 # /gezi keywords that map to TripPlanner.plan_trip keyword arguments
 _TRIP_OPTION_KEYS = ("max_stops", "flight_search_budget", "cabin_bag", "checked_bag", "flex_days",
                      "return_dates", "return_arrive_by", "real_data_only", "schengen_single_entry")
+
+
+# Planner option kinds shown as /ara side routes (everything but a direct flight)
+SIDE_ROUTE_KINDS = ("side_route", "via_separate", "ground", "multi_flight")
 
 
 def _planner_options(query: Dict[str, Any]) -> Dict[str, Any]:
@@ -1016,6 +902,119 @@ def _option_block(index: Optional[int], option: Dict[str, Any], direct_price: Op
     nights_line = f"\n    {nights_str}" if nights_str else ""
     prefix = f"<b>{index}.</b> " if index is not None else ""
     return f"{prefix}{chain}\n    {total_line} · {' · '.join(details)}{nights_line}"
+
+
+# The "stops" text of a non-stop Google card (google_flights_provider); every other text there means a
+# connection: "N aktarma", "bilinmiyor" (no stop info), "Aktarmalı (tahmini)" (too long for a non-stop).
+NON_STOP_TEXT = "Aktarmasız"
+
+
+def _is_connection(leg: Dict[str, Any]) -> bool:
+    """True for a flight leg with a stop: layover airports known, or the card's stop text is not non-stop.
+    A leg without any stop text is not marked (as before, when a missing is_direct meant non-stop)."""
+    if leg.get("layovers"):
+        return True
+    stops = str(leg.get("stops") or "").strip()
+    return bool(stops) and stops.casefold() != NON_STOP_TEXT.casefold()
+
+
+def _direct_flight_lines(option: Dict[str, Any]) -> Tuple[List[str], Optional[float]]:
+    """/ara's "cheapest direct" lines for a planner direct option, and its price for savings (None when
+    the total is incomplete, i.e. only a lower bound)."""
+    flights = [l for l in (option.get("legs") or []) if isinstance(l, dict) and l.get("type") == "flight"]
+    airlines = ", ".join(dict.fromkeys(str(l.get("operator")) for l in flights if l.get("operator"))) or "Havayolu"
+    stops = " (aktarmalı)" if any(_is_connection(l) for l in flights) else ""
+    # Times and duration of the flight itself (the option also spans the airport transfers)
+    first, last = (flights[0], flights[-1]) if flights else (option, option)
+    depart_at, arrive_at = first.get("depart_at"), last.get("arrive_at")
+    times = f"{_hhmm(depart_at)}–{_hhmm(arrive_at)}"
+    depart_day, arrive_day = _iso_day(depart_at), _iso_day(arrive_at)
+    if depart_day and arrive_day and arrive_day > depart_day:
+        times += f"+{(arrive_day - depart_day).days}"
+    duration = option.get("duration_mins") if not flights else None
+    dep_utc, arr_utc = _parse_iso_dt(first.get("depart_utc")), _parse_iso_dt(last.get("arrive_utc"))
+    if flights and dep_utc and arr_utc and arr_utc > dep_utc:
+        duration = int((arr_utc - dep_utc).total_seconds() // 60)
+    elif flights:
+        dep_local, arr_local = _parse_iso_dt(depart_at), _parse_iso_dt(arrive_at)
+        if dep_local and arr_local and arr_local > dep_local:
+            duration = int((arr_local - dep_local).total_seconds() // 60)
+    complete = option.get("price_complete") is not False
+    price_text = _money(option.get("true_total_try"))
+    lines = [
+        f"✈️ <b>En ucuz direkt:</b> {_e(airlines)}{stops} · {_e(times)} · "
+        f"<b>{'' if complete else '≥ '}{price_text}</b>"
+    ]
+    if duration is not None:
+        lines.append(f"    ⏱ {_e(_duration(duration))}")
+    url = next((l.get("booking_url") for l in flights if l.get("booking_url")), None)
+    if isinstance(url, str) and url.startswith("https://"):
+        lines.append(f'    🔗 <a href="{html.escape(url, quote=True)}">Google Flights</a>')
+    price: Optional[float] = None
+    if complete:
+        price = _price(option.get("true_total_try"))
+        if price == float("inf"):
+            price = None
+    return lines, price
+
+
+def format_results(
+    origin: str,
+    destination: str,
+    date: str,
+    result: Dict[str, Any],
+    limit: int = 3,
+) -> str:
+    """Telegram HTML for an /ara answer (always under 4000 characters).
+
+    result is a TripPlanner.plan_trip result for the single date. Two sections: the cheapest direct
+    option, then the side routes (every option that is not a direct flight, in the planner's order).
+    """
+    lines: List[str] = [
+        f"🔎 <b>{_e(origin)} ➔ {_e(destination)}</b> · {_e(_display_date(date))}",
+        "",
+    ]
+    result = result if isinstance(result, dict) else {}
+
+    # Cheapest direct option
+    direct = result.get("cheapest_direct_priced") or result.get("cheapest_direct")
+    direct_price: Optional[float] = None
+    if isinstance(direct, dict):
+        direct_lines, direct_price = _direct_flight_lines(direct)
+        lines.extend(direct_lines)
+    else:
+        lines.append("✈️ Direkt uçuş bulunamadı.")
+
+    # Side routes
+    lines.append("")
+    routes = [o for o in (result.get("options") or [])
+              if isinstance(o, dict) and o.get("kind") in SIDE_ROUTE_KINDS]
+    if not routes:
+        lines.append("🚆 Yan rota bulunamadı.")
+    else:
+        lines.append("🚆 <b>Yan rota önerileri</b>")
+        lines.append("")
+        shown = 0
+        footer_len = 200  # room for the note and the "more routes" line
+        body_len = sum(len(l) + 1 for l in lines)
+        for option in routes[: max(0, limit)]:
+            block = _option_block(shown + 1, option, direct_price)
+            if body_len + len(block) + footer_len > MAX_MESSAGE_CHARS:
+                break
+            lines.append(block)
+            lines.append("")
+            body_len += len(block) + 2
+            shown += 1
+        remaining = len(routes) - shown
+        if remaining > 0:
+            lines.append(f"… {remaining} rota daha (mesaj kısaltıldı)")
+
+    lines.append("")
+    lines.append(
+        "ℹ️ <i>Her segment ayrı bilet olarak alınır. Bir aksama olursa bağlantı "
+        "kaçabilir; aktarma sürelerini kendiniz kontrol edin.</i>"
+    )
+    return _fit("\n".join(lines))
 
 
 def format_trip_results(query: Dict[str, Any], result: Dict[str, Any], limit: int = 3) -> str:
@@ -1354,18 +1353,16 @@ class TelegramCommandBot:
     def __init__(
         self,
         notifier: Any,
-        flight_provider: FlightProvider,
-        router: Any,
+        flight_provider: Optional[FlightProvider] = None,
         poll_timeout: int = 25,
         tracker: Any = None,
         trip_planner: Any = None,
         health_provider: Any = None,
     ):
         self.notifier = notifier
-        self.flight_provider = flight_provider
-        self.router = router
+        self.flight_provider = flight_provider  # kept for callers; every search goes through trip_planner
         self.tracker = tracker                  # PriceTracker: watches for /takip, /liste, /sil
-        self.trip_planner = trip_planner        # TripPlanner: /gezi
+        self.trip_planner = trip_planner        # TripPlanner (route engine): /ara, /gezi, /tur
         self.health_provider = health_provider  # optional; health_status() -> dict
         self.poll_timeout = int(poll_timeout)
         self._offset: Optional[int] = None
@@ -1451,6 +1448,9 @@ class TelegramCommandBot:
             self._reply("⚠️ Komut işlenirken bir hata oluştu. Lütfen tekrar deneyin.")
 
     def _run_search_command(self, command: Dict[str, Any]) -> None:
+        if self.trip_planner is None:
+            self._reply("Gezi planlayıcısı kullanılamıyor.")
+            return
         if not self._search_lock.acquire(blocking=False):
             self._reply("Önceki arama sürüyor, lütfen bekleyin.")
             return
@@ -1462,24 +1462,21 @@ class TelegramCommandBot:
                 f"🔎 Aranıyor: {_e(origin)} ➔ {_e(destination)} "
                 f"({_e(_display_date(travel_date))})… ~1 dk sürebilir"
             )
-
-            direct_flights = self.flight_provider.search_flights(
-                origin=origin,
-                destination=destination,
-                departure_date=travel_date,
-                trip_type="oneway",
-            ) or []
-
-            try:
-                mm_result = self.router.search_multimodal(
-                    origin, destination, travel_date,
-                    prefetched_direct_flights=direct_flights,
-                )
-            except Exception:
-                logger.exception("Multimodal search failed; sending direct results only")
-                mm_result = None
-
-            self._reply(format_results(origin, destination, travel_date, direct_flights, mm_result))
+            # The route engine with /gezi's defaults, on the single date. A failure propagates to
+            # handle_update, which sends the usual error message.
+            result = self.trip_planner.plan_trip(
+                origin,
+                destination,
+                [travel_date],
+                arrive_by=None,
+                via=None,
+                include_side_routes=True,
+                # Every option, not the first 10 by score: the side-route section must not depend on
+                # how many direct flights rank above the side routes.
+                max_results=ENGINE_MAX_RESULTS,
+                **_planner_options(command),
+            ) or {}
+            self._reply(format_results(origin, destination, travel_date, result))
         finally:
             self._search_lock.release()
 

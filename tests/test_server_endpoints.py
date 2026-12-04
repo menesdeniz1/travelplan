@@ -7,9 +7,6 @@ from unittest import mock
 import server_v2
 from server_v2 import TravelPlanAPIHandler
 from travel_engine.tracker import PriceTracker
-from travel_engine.geo_clusters import GeoClusterRegistry
-from travel_engine.providers.rail_bus_provider import RailBusProvider
-from travel_engine.multimodal_router import MultiModalRouter
 
 class MockAPIHandler(TravelPlanAPIHandler):
     def __init__(self, request_bytes):
@@ -27,14 +24,11 @@ class NoNetworkFlightProvider:
 
 class TestServerEndpoints(unittest.TestCase):
     def setUp(self):
-        self.geo_registry = GeoClusterRegistry()
-        self.rail_provider = RailBusProvider(self.geo_registry)
-
         # Isolate handlers from live scraping, the real watches.json and background scans
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         patches = [
-            mock.patch.object(server_v2.multimodal_router, "flight_provider", NoNetworkFlightProvider()),
+            mock.patch.object(server_v2.route_engine, "flight_provider", NoNetworkFlightProvider()),
             mock.patch.object(server_v2, "tracker", PriceTracker(storage_path=os.path.join(tmp_dir.name, "watches.json"))),
             mock.patch.object(server_v2.daemon_tracker, "scan_watch", lambda watch: None),
         ]
@@ -56,50 +50,6 @@ class TestServerEndpoints(unittest.TestCase):
         self.assertIsNotNone(prague_cluster)
         catchments = [c["code"] for c in prague_cluster["catchment_airports"]]
         self.assertIn("VIE", catchments)
-
-    def test_multimodal_search_logic_integration(self):
-        class SimpleFlightStub:
-            def search_flights(self, origin, destination, departure_date, return_date=None, trip_type="oneway"):
-                if "VIE" in destination.upper():
-                    return [{
-                        "airline": "Wizz Air",
-                        "flight_number": "W6 123",
-                        "origin": origin,
-                        "destination": "VIE",
-                        "departure_time": "09:30",
-                        "arrival_time": "11:45",
-                        "total_price_try": 3200.0,
-                    }]
-                elif "PRG" in destination.upper() or "PRAGUE" in destination.upper():
-                    return [{
-                        "airline": "Czech Airlines",
-                        "flight_number": "OK 456",
-                        "origin": origin,
-                        "destination": "PRG",
-                        "departure_time": "08:00",
-                        "arrival_time": "10:30",
-                        "total_price_try": 9800.0,
-                    }]
-                return []
-
-        router = MultiModalRouter(
-            flight_provider=SimpleFlightStub(),
-            rail_provider=self.rail_provider,
-            geo_registry=self.geo_registry,
-        )
-        res = router.search_multimodal(
-            origin="Athens",
-            destination="Prague",
-            date="2026-10-25"
-        )
-        self.assertTrue(res["has_multimodal"])
-        self.assertGreater(len(res["multimodal_routes"]), 0)
-        first_route = res["multimodal_routes"][0]
-        self.assertGreater(first_route["savings_try"], 5000.0)
-        self.assertIn("map_points", first_route)
-        self.assertIn("origin", first_route["map_points"])
-        self.assertIn("destination", first_route["map_points"])
-        self.assertTrue(first_route["segments"][0]["booking_url"].startswith("http"))
 
     def test_post_watches_include_multimodal(self):
         payload = json.dumps({

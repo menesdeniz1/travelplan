@@ -252,7 +252,7 @@ class OutputFieldTests(unittest.TestCase):
 
     def test_trip_planner_engine_mode_keeps_the_zone_fields(self):
         engine, _ = engine_for({("LHR", "CDG", DAY): [flight("BA", "09:00 – 11:20", 2500, "LHR ➔ CDG")]})
-        planner = TripPlanner(flight_provider=None, router=None, route_engine=engine)
+        planner = TripPlanner(flight_provider=None, route_engine=engine)
         result = planner.plan_trip("LHR", "CDG", [DAY], include_side_routes=False)
         options = [o for o in result["options"] if o["kind"] == "direct"]
         self.assertTrue(options)

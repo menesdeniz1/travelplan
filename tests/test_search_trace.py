@@ -107,7 +107,7 @@ class _StubFlightProvider:
 
 class PlannerTraceTests(unittest.TestCase):
     def test_planner_passes_through_trace(self):
-        planner = TripPlanner(_StubFlightProvider(), None, route_engine=_FakeEngineWithTrace())
+        planner = TripPlanner(_StubFlightProvider(), route_engine=_FakeEngineWithTrace())
         result = planner.plan_trip("ATH", "PRG", ["2026-11-12"])
         self.assertEqual(result.get("trace"), {"total_secs": 1.5, "phases": {}, "counters": {}})
 

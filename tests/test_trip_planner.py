@@ -1,28 +1,8 @@
 import unittest
 
 from travel_engine.geo_clusters import GeoClusterRegistry
-from travel_engine.multimodal_router import MultiModalRouter
-from travel_engine.trip_planner import TripPlanner, _to_option
-
-
-def gflight(airline, times, price, *, direct=True, layover="", airports=""):
-    """A flight dict in the GoogleFlightsProvider output format."""
-    return {
-        "source": "test",
-        "airline": airline,
-        "times": times,
-        "duration": "2 sa.",
-        "airports": airports,
-        "stops": "Aktarmasız" if direct else "1 aktarma",
-        "stops_count": 0 if direct else 1,
-        "is_direct": direct,
-        "layover_info": layover,
-        "total_price_try": float(price),
-        "currency": "TRY",
-        "trip_type": "Tek Yön",
-        "badge": None,
-        "google_flights_url": "https://example.test/flights",
-    }
+from tests.test_route_engine import make_engine
+from travel_engine.trip_planner import TripPlanner
 
 
 class StubFlightProvider:
@@ -38,284 +18,48 @@ class StubFlightProvider:
         return [dict(f) for f in self.table.get(key, [])]
 
 
-# Outbound: Athens -> Prague, arrive by 2026-10-28 12:00
-OUTBOUND_TABLE = {
-    ("ATH", "PRG", "2026-10-27"): [gflight("Aegean", "18:00 – 20:10", 6000)],
-    ("ATH", "PRG", "2026-10-28"): [gflight("KLM", "13:45 – 19:30", 16286)],
-    ("ATH", "BTS", "2026-10-27"): [gflight("Wizz Air", "19:00 – 21:10", 4447)],
-    ("ATH", "BTS", "2026-10-28"): [gflight("Ryanair", "07:55 – 09:10", 5524)],
-}
-
-# Return: Prague -> Istanbul via Greece, arrive by 2026-10-31 23:59
-RETURN_TABLE = {
-    ("PRG", "IST", "2026-10-31"): [
-        gflight("Turkish Airlines", "09:00 – 16:30", 9000, direct=False,
-                airports="PRG ➔ IST", layover="1 sa. 30 dk. ATH (Atina)"),
-        gflight("Pegasus", "11:00 – 14:45", 4000),
-        gflight("LOT", "08:00 – 14:00", 7000, direct=False, layover="2 sa. 10 dk. VIE (Viyana)"),
-    ],
-    ("PRG", "ATH", "2026-10-31"): [gflight("Aegean", "10:00 – 13:15", 2500)],
-    ("ATH", "IST", "2026-10-31"): [
-        gflight("Pegasus", "14:00 – 16:00", 2000),   # buffer too short after 13:15 arrival
-        gflight("Pegasus", "18:30 – 20:30", 3500),   # valid second ticket
-        gflight("Pegasus", "22:00 – 00:30+1", 1800), # lands 2026-11-01 00:30
-    ],
-}
-
-
-def make_planner(table):
-    provider = StubFlightProvider(table)
-    router = MultiModalRouter(flight_provider=provider)  # real router, real RailBusProvider, no network
-    return TripPlanner(provider, router), provider
-
-
-class TestOutboundScenario(unittest.TestCase):
-    """Athens -> Prague, depart 27 or 28 Oct, arrive by 28 Oct 12:00."""
-
-    def setUp(self):
-        self.planner, self.provider = make_planner(OUTBOUND_TABLE)
-        self.result = self.planner.plan_trip(
-            "ATH", "PRG", ["2026-10-27", "2026-10-28"], arrive_by="2026-10-28T12:00")
-        self.options = self.result["options"]
-
-    def test_every_option_arrives_before_deadline(self):
-        self.assertTrue(self.options)
-        for option in self.options:
-            self.assertLessEqual(option["arrive_at"], "2026-10-28T12:00")
-
-    def test_28th_1345_direct_is_excluded(self):
-        for option in self.options:
-            self.assertNotEqual(option["depart_at"], "2026-10-28T13:45")
-        self.assertIsNone(
-            next((o for o in self.options if o["depart_at"] == "2026-10-28T13:45"), None))
-
-    def test_27th_evening_side_route_via_bratislava_is_included(self):
-        route = next(
-            o for o in self.options
-            if o["kind"] == "side_route" and o["depart_at"] == "2026-10-27T19:00")
-        self.assertEqual(route["arrive_at"], "2026-10-28T10:20")
-        self.assertTrue(route["night_wait"])
-        self.assertTrue(route["separate_tickets"])
-        self.assertIsNone(route["via_stop"])
-        self.assertEqual([leg["type"] for leg in route["legs"]], ["flight", "transfer", "train"])
-        self.assertEqual(route["legs"][0]["depart_at"], "2026-10-27T19:00")
-        self.assertEqual(route["legs"][0]["arrive_at"], "2026-10-27T21:10")
-        self.assertEqual(route["legs"][1]["arrive_at"], "2026-10-28T06:00")
-        self.assertEqual(route["legs"][2]["depart_at"], "2026-10-28T06:00")
-        self.assertEqual(route["legs"][2]["arrive_at"], "2026-10-28T10:20")
-
-    def test_28th_ryanair_bratislava_train_arriving_1620_is_excluded(self):
-        for option in self.options:
-            self.assertNotEqual(option["arrive_at"], "2026-10-28T16:20")
-            self.assertNotEqual(option["arrive_at"], "2026-10-28T12:20")
-        self.assertIsNone(
-            next((o for o in self.options if o["depart_at"] == "2026-10-28T07:55"), None))
-
-    def test_best_direct_is_27th_direct_and_best_side_route_is_the_bratislava_route(self):
-        self.assertEqual(self.result["best_direct"]["kind"], "direct")
-        self.assertEqual(self.result["best_direct"]["depart_at"], "2026-10-27T18:00")
-        self.assertEqual(self.result["best_side_route"]["kind"], "side_route")
-        self.assertEqual(self.result["best_side_route"]["arrive_at"], "2026-10-28T10:20")
-        # cheapest_* pick the lowest true total per category (used for budget alerts)
-        directs = [o for o in self.result["options"] if o["kind"] == "direct"]
-        self.assertEqual(self.result["cheapest_direct"]["true_total_try"], min(o["true_total_try"] for o in directs))
-        self.assertIn(self.result["cheapest_side_route"]["kind"], ("side_route", "via_separate"))
-
-    def test_options_sorted_by_score_and_badges_assigned(self):
-        scores = [o["score"] for o in self.options]
-        self.assertEqual(scores, sorted(scores))
-        cheapest = min(self.options, key=lambda o: o["true_total_try"])
-        self.assertIn("En Ucuz", cheapest["badges"])
-        self.assertIn("Önerilen", self.options[0]["badges"])
-        fastest = min(self.options, key=lambda o: o["duration_mins"])
-        self.assertIn("En Hızlı", fastest["badges"])
-
-    def test_search_count_matches_provider_calls(self):
-        # 2 direct searches + 6 Prague catchment searches per date (router internal)
-        self.assertEqual(len(self.provider.calls), 14)
-        self.assertEqual(self.result["flight_searches"], len(self.provider.calls))
-        self.assertEqual(self.result["searched_dates"], ["2026-10-27", "2026-10-28"])
-
-    def test_warns_for_date_whose_options_all_miss_the_deadline(self):
-        # 28 Oct: KLM 13:45 and the Ryanair/train route both arrive after 12:00, so nothing is left
-        self.assertEqual(self.result["warnings"], ["28.10 kalkışlı uygun seçenek bulunamadı"])
-
-    def test_depart_after_filters_earlier_departures(self):
-        result = self.planner.plan_trip(
-            "ATH", "PRG", ["2026-10-27", "2026-10-28"], depart_after="2026-10-27T19:30")
-        self.assertTrue(result["options"])
-        for option in result["options"]:
-            self.assertGreaterEqual(option["depart_at"], "2026-10-27T19:30")
-
-    def test_side_routes_can_be_disabled(self):
-        planner, provider = make_planner(OUTBOUND_TABLE)
-        result = planner.plan_trip(
-            "ATH", "PRG", ["2026-10-27", "2026-10-28"], arrive_by="2026-10-28T12:00",
-            include_side_routes=False)
-        self.assertTrue(all(o["kind"] == "direct" for o in result["options"]))
-        self.assertIsNone(result["best_side_route"])
-        self.assertEqual(result["flight_searches"], 2)
-        self.assertEqual(len(provider.calls), 2)
-
-    def test_max_results_caps_options(self):
-        result = self.planner.plan_trip(
-            "ATH", "PRG", ["2026-10-27", "2026-10-28"], arrive_by="2026-10-28T12:00", max_results=1)
-        self.assertEqual(len(result["options"]), 1)
-        self.assertEqual(result["options"][0]["score"], self.options[0]["score"])
-        self.assertIsNotNone(result["best_direct"])
-
-    def test_next_day_arrival_suffix_and_unparsable_times(self):
-        table = {
-            ("ATH", "BTS", "2026-10-27"): [
-                gflight("Wizz Air", "23:50 – 01:05+1", 4447),
-                gflight("Broken", "", 100.0),
-            ],
-        }
-        planner, _ = make_planner(table)
-        result = planner.plan_trip("ATH", "BTS", ["2026-10-27"], include_side_routes=False)
-        self.assertEqual(len(result["options"]), 1)
-        self.assertEqual(result["options"][0]["depart_at"], "2026-10-27T23:50")
-        self.assertEqual(result["options"][0]["arrive_at"], "2026-10-28T01:05")
-
-    def test_identical_flights_are_deduplicated(self):
-        table = {
-            ("ATH", "PRG", "2026-10-27"): [
-                gflight("Aegean", "18:00 – 20:10", 6000),
-                gflight("Aegean", "18:00 – 20:10", 6000),
-            ],
-        }
-        planner, _ = make_planner(table)
-        result = planner.plan_trip("ATH", "PRG", ["2026-10-27"], include_side_routes=False)
-        self.assertEqual(len(result["options"]), 1)
-
-    def test_date_without_options_produces_warning(self):
-        result = self.planner.plan_trip(
-            "ATH", "PRG", ["2026-10-27", "2026-10-29"], arrive_by="2026-10-28T12:00",
-            include_side_routes=False)
-        self.assertIn("29.10 kalkışlı uygun seçenek bulunamadı", result["warnings"])
-        self.assertFalse(any(w.startswith("2026-10-27") for w in result["warnings"]), result["warnings"])
-
-
-class TestReturnViaGreeceScenario(unittest.TestCase):
-    """Prague -> Istanbul on 31 Oct, must exit via Greece, arrive by 31 Oct 23:59."""
-
-    def setUp(self):
-        self.planner, self.provider = make_planner(RETURN_TABLE)
-        self.result = self.planner.plan_trip(
-            "PRG", "IST", ["2026-10-31"], arrive_by="2026-10-31T23:59", via="Yunanistan")
-        self.options = self.result["options"]
-
-    def _find(self, kind, depart_at):
-        return next((o for o in self.options if o["kind"] == kind and o["depart_at"] == depart_at), None)
-
-    def test_single_ticket_via_athens_is_included(self):
-        option = self._find("via_single_ticket", "2026-10-31T09:00")
-        self.assertIsNotNone(option)
-        self.assertEqual(option["via_stop"], "ATH")
-        self.assertFalse(option["separate_tickets"])
-        self.assertEqual(option["arrive_at"], "2026-10-31T16:30")
-        self.assertEqual(len(option["legs"]), 1)
-
-    def test_non_stop_flight_is_excluded(self):
-        self.assertIsNone(
-            next((o for o in self.options if o["arrive_at"] == "2026-10-31T14:45"), None))
-        self.assertFalse(any(o["kind"] == "direct" for o in self.options))
-
-    def test_single_ticket_via_non_greek_airport_is_excluded(self):
-        self.assertIsNone(
-            next((o for o in self.options if o["arrive_at"] == "2026-10-31T14:00"), None))
-
-    def test_separate_tickets_prg_ath_then_ath_ist_is_included(self):
-        option = self._find("via_separate", "2026-10-31T10:00")
-        self.assertIsNotNone(option)
-        self.assertEqual(option["via_stop"], "ATH")
-        self.assertTrue(option["separate_tickets"])
-        self.assertEqual(option["arrive_at"], "2026-10-31T20:30")
-        self.assertEqual(option["total_try"], 6000.0)
-        self.assertEqual(len(option["legs"]), 2)
-        self.assertEqual(option["legs"][0]["to"], "ATH")
-        self.assertEqual(option["legs"][1]["from"], "ATH")
-        self.assertEqual(option["legs"][1]["to"], "IST")
-
-    def test_second_ticket_inside_buffer_is_not_combined(self):
-        for option in self.options:
-            if option["kind"] == "via_separate":
-                self.assertNotEqual(option["legs"][1]["depart_at"], "2026-10-31T14:00")
-
-    def test_pair_arriving_after_deadline_is_excluded(self):
-        for option in self.options:
-            self.assertNotEqual(option["arrive_at"], "2026-11-01T00:30")
-            self.assertLessEqual(option["arrive_at"], "2026-10-31T23:59")
-
-    def test_no_side_routes_when_via_is_set(self):
-        self.assertFalse(any(o["kind"] == "side_route" for o in self.options))
-        self.assertTrue(all(o["kind"] in ("via_single_ticket", "via_separate") for o in self.options))
-
-    def test_best_direct_and_best_side_route_for_via(self):
-        self.assertEqual(self.result["best_direct"]["kind"], "via_single_ticket")
-        self.assertEqual(self.result["best_side_route"]["kind"], "via_separate")
-        self.assertEqual(self.result["best_side_route"]["depart_at"], "2026-10-31T10:00")
-
-    def test_separate_ticket_risk_and_badges(self):
-        separate = self._find("via_separate", "2026-10-31T10:00")
-        single = self._find("via_single_ticket", "2026-10-31T09:00")
-        # separate: 6000 + 10.5h*150 + 500 ; single: 9000 + 7.5h*150
-        self.assertLess(separate["score"], single["score"])
-        self.assertIn("Önerilen", separate["badges"])
-        self.assertIn("En Ucuz", separate["badges"])
-        self.assertIn("En Hızlı", single["badges"])
-
-    def test_search_count_is_own_calls_only(self):
-        # Direct PRG->IST, PRG->ATH, ATH->IST (same day only: next day is past arrive_by),
-        # then PRG->SKG, PRG->HER, PRG->RHO (empty, so no second leg searched)
-        self.assertEqual(len(self.provider.calls), 6)
-        self.assertEqual(self.result["flight_searches"], 6)
-        self.assertEqual(self.result["searched_dates"], ["2026-10-31"])
-
-    def test_via_list_of_codes_works(self):
-        planner, _ = make_planner(RETURN_TABLE)
-        result = planner.plan_trip(
-            "PRG", "IST", ["2026-10-31"], arrive_by="2026-10-31T23:59", via=["ATH"])
-        self.assertEqual(result["query"]["resolved_via"], ["ATH"])
-        self.assertTrue(any(o["kind"] == "via_separate" for o in result["options"]))
-
-
-class TestViaWarnings(unittest.TestCase):
-
-    def test_unresolvable_via_warns_and_searches_nothing(self):
-        planner, provider = make_planner(RETURN_TABLE)
-        result = planner.plan_trip("PRG", "IST", ["2026-10-31"], via="xyz")
-        self.assertEqual(result["options"], [])
-        self.assertIsNone(result["best_direct"])
-        self.assertIsNone(result["best_side_route"])
-        self.assertEqual(provider.calls, [])
-        self.assertEqual(result["flight_searches"], 0)
-        self.assertTrue(any("xyz" in w for w in result["warnings"]))
-        # No option for any date: the general message replaces the per-date note
-        self.assertIn("Seçilen tarihler için kurallara uyan seçenek bulunamadı", result["warnings"])
-        self.assertFalse(any("kalkışlı" in w for w in result["warnings"]), result["warnings"])
+class TestRegistry(unittest.TestCase):
 
     def test_registry_resolve_via_unknown_token(self):
         self.assertEqual(GeoClusterRegistry().resolve_via("xyz"), [])
 
 
 class TestPlannerValidation(unittest.TestCase):
+    """Input errors on the route engine path (real RouteEngine, no providers called)."""
+
+    def _planner(self):
+        return TripPlanner(StubFlightProvider({}), route_engine=make_engine({})[0])
 
     def test_invalid_date_raises(self):
-        planner, _ = make_planner({})
         with self.assertRaises(ValueError):
-            planner.plan_trip("ATH", "PRG", ["28-10-2026"])
+            self._planner().plan_trip("ATH", "PRG", ["28-10-2026"])
 
     def test_invalid_deadline_raises(self):
-        planner, _ = make_planner({})
         with self.assertRaises(ValueError):
-            planner.plan_trip("ATH", "PRG", ["2026-10-28"], arrive_by="2026-10-28 12:00")
+            self._planner().plan_trip("ATH", "PRG", ["2026-10-28"], arrive_by="2026-10-28 12:00")
 
     def test_empty_dates_raise(self):
-        planner, _ = make_planner({})
         with self.assertRaises(ValueError):
-            planner.plan_trip("ATH", "PRG", [])
+            self._planner().plan_trip("ATH", "PRG", [])
 
+
+class TestRouteEngineRequired(unittest.TestCase):
+    """The route engine is the only search engine: a planner without one is refused up front."""
+
+    def test_missing_route_engine_raises(self):
+        with self.assertRaises(ValueError) as ctx:
+            TripPlanner(StubFlightProvider({}), route_engine=None)
+        self.assertIn("route_engine", str(ctx.exception))
+        with self.assertRaises(ValueError):
+            TripPlanner(StubFlightProvider({}))
+
+    def test_old_positional_router_argument_is_refused(self):
+        with self.assertRaises(TypeError):
+            TripPlanner(StubFlightProvider({}), object())
+
+    def test_route_engine_without_search_is_refused(self):
+        with self.assertRaises(TypeError):
+            TripPlanner(StubFlightProvider({}), route_engine=object())
 
 
 # ---------------------------------------------------------------- route engine mode
@@ -394,7 +138,7 @@ ATH_PRG_OPTIONS = [
 def make_engine_planner(responses, **engine_kwargs):
     engine = FakeRouteEngine(responses, **engine_kwargs)
     provider = StubFlightProvider({})
-    planner = TripPlanner(provider, None, route_engine=engine)
+    planner = TripPlanner(provider, route_engine=engine)
     return planner, engine
 
 
@@ -534,7 +278,7 @@ class RoundTripTests(unittest.TestCase):
                 eopt("direct", 2500.0, "2030-11-02T08:00", "2030-11-02T11:00", 180),   # stay 4 days
             ],
         })
-        self.planner = TripPlanner(StubFlightProvider({}), None, route_engine=self.engine)
+        self.planner = TripPlanner(StubFlightProvider({}), route_engine=self.engine)
 
     def test_return_search_swaps_places_and_uses_return_rules(self):
         result = self.planner.plan_trip(
@@ -590,7 +334,7 @@ class AdviceTests(unittest.TestCase):
     def test_advice_uses_the_first_date_and_best_price(self):
         log = _RecordingSearchLog(self.SERIES)
         engine = FakeRouteEngine({("ATH", "PRG"): [eopt("direct", 6000.0, "2030-10-28T06:00", "2030-10-28T12:00", 360)]})
-        planner = TripPlanner(StubFlightProvider({}), None, route_engine=engine, search_log=log)
+        planner = TripPlanner(StubFlightProvider({}), route_engine=engine, search_log=log)
         result = planner.plan_trip("ATH", "PRG", ["2030-10-28"])
         self.assertEqual(log.calls, [("ATH", "PRG", "2030-10-28")])
         self.assertEqual(result["advice"]["advice"], "al")  # 6000 is below every past observation
@@ -601,56 +345,9 @@ class AdviceTests(unittest.TestCase):
 
     def test_failing_advice_is_none_not_an_error(self):
         log = _RecordingSearchLog(error=RuntimeError("db locked"))
-        planner = TripPlanner(StubFlightProvider({}), None, route_engine=FakeRouteEngine({}), search_log=log)
+        planner = TripPlanner(StubFlightProvider({}), route_engine=FakeRouteEngine({}), search_log=log)
         result = planner.plan_trip("ATH", "PRG", ["2030-10-28"])
         self.assertIsNone(result["advice"])
-
-
-class LegacyPathUnchangedTests(unittest.TestCase):
-    """Without route_engine the original planner runs; the new keyword arguments do not change it."""
-
-    def test_route_only_arguments_are_ignored_by_the_legacy_path(self):
-        planner, _ = make_planner(OUTBOUND_TABLE)
-        plain = planner.plan_trip("ATH", "PRG", ["2026-10-27", "2026-10-28"], arrive_by="2026-10-28T12:00")
-        planner2, _ = make_planner(OUTBOUND_TABLE)
-        with_rules = planner2.plan_trip(
-            "ATH", "PRG", ["2026-10-27", "2026-10-28"], arrive_by="2026-10-28T12:00",
-            max_stops=0, flight_search_budget=3, min_stay_mins={"Selanik": 60}, cabin_bag=False,
-        )
-        self.assertEqual(plain, with_rules)
-        self.assertEqual(set(plain), {"query", "options", "best_direct", "best_side_route", "cheapest_direct",
-                                      "searched_dates", "cheapest_side_route", "flight_searches", "warnings"})
-
-    def test_legacy_options_are_capped_by_max_results(self):
-        planner, _ = make_planner(OUTBOUND_TABLE)
-        result = planner.plan_trip("ATH", "PRG", ["2026-10-27", "2026-10-28"], include_side_routes=False,
-                                   max_results=1)
-        self.assertEqual(len(result["options"]), 1)
-        self.assertEqual(result["query"]["max_results"], 1)
-
-    def test_legacy_roundtrip_and_flex_work_without_route_engine(self):
-        table = {
-            ("ATH", "PRG", "2030-10-27"): [gflight("Aegean", "18:00 – 20:10", 6000)],
-            ("ATH", "PRG", "2030-10-28"): [gflight("KLM", "13:45 – 19:30", 16286)],
-            ("PRG", "ATH", "2030-11-02"): [gflight("Aegean", "10:00 – 13:15", 2500)],
-        }
-        planner, provider = make_planner(table)
-        result = planner.plan_trip("ATH", "PRG", ["2030-10-28"], flex_days=1, return_dates=["2030-11-02"])
-        self.assertIn("ATH", [c[0] for c in provider.calls])
-        self.assertEqual(sorted({c[2] for c in provider.calls if c[:2] == ("ATH", "PRG")}),
-                         ["2030-10-27", "2030-10-28", "2030-10-29"])
-        self.assertEqual(result["flex"]["best_date"], "2030-10-27")
-        self.assertEqual(result["roundtrip"]["return"]["query"]["origin"], "PRG")
-        self.assertTrue(result["roundtrip"]["combos"])
-        # The cheapest-scored outbound (6000, Aegean) with the only return (2500)
-        self.assertEqual(result["roundtrip"]["combos"][0]["total_try"], 6000.0 + 2500.0)
-
-    def test_legacy_advice_with_search_log(self):
-        planner, _ = make_planner(OUTBOUND_TABLE)
-        planner.search_log = _RecordingSearchLog(AdviceTests.SERIES)
-        result = planner.plan_trip("ATH", "PRG", ["2026-10-28"])
-        self.assertIn("advice", result)
-        self.assertEqual(planner.search_log.calls[0][2], "2026-10-28")
 
 
 # ---------------------------------------------------------------- station names and resolved_via
@@ -706,51 +403,12 @@ class EngineStationNameTests(unittest.TestCase):
         self.assertIsNone(result["query"]["resolved_via"])
 
 
-class LegacyStationNameTests(unittest.TestCase):
-    """Legacy side routes come from MultiModalRouter; its segments may carry no station names."""
-
-    def _option(self, segment):
-        planner = TripPlanner(StubFlightProvider({}), None)
-        journey = {"segments": [dict(segment, departure_time="06:00", duration_mins=260, price_try=900.0)],
-                   "total_price_try": 900.0}
-        candidate = planner._journey_candidate(journey, "2030-10-27")
-        return _to_option(candidate, 60.0)
-
-    def test_router_segment_without_names_maps_to_null(self):
-        option = self._option({"type": "train", "operator": "RegioJet", "from": "Bratislava", "to": "Praha"})
-        leg = option["legs"][0]
-        self.assertIsNone(leg["origin_station_name"])
-        self.assertIsNone(leg["dest_station_name"])
-
-    def test_router_segment_names_are_preserved(self):
-        option = self._option({"type": "train", "operator": "RegioJet", "from": "Bratislava", "to": "Praha",
-                               "origin_station_name": "Bratislava hl.st.", "dest_station_name": "Praha hl.n."})
-        leg = option["legs"][0]
-        self.assertEqual(leg["origin_station_name"], "Bratislava hl.st.")
-        self.assertEqual(leg["dest_station_name"], "Praha hl.n.")
-
-    def test_legacy_flight_legs_carry_null_names(self):
-        planner, _ = make_planner(OUTBOUND_TABLE)
-        result = planner.plan_trip("ATH", "PRG", ["2026-10-27"], include_side_routes=False)
-        leg = result["options"][0]["legs"][0]
-        self.assertEqual(leg["type"], "flight")
-        self.assertIn("origin_station_name", leg)
-        self.assertIsNone(leg["origin_station_name"])
-        self.assertIsNone(leg["dest_station_name"])
-
-
 class LegSourceTests(unittest.TestCase):
-    """Leg source and price_is_estimated survive planning on the engine and the legacy path; null when unset."""
+    """Leg source and price_is_estimated survive planning; null when unset."""
 
     def _engine_leg(self, **extra):
         return {**named_leg("train", "RegioJet", "Viyana", "Prag", "2030-10-28T08:00", "2030-10-28T12:15", 750.0,
                             "Wien Hbf", "Praha hl.n."), **extra}
-
-    def _legacy_option(self, segment):
-        planner = TripPlanner(StubFlightProvider({}), None)
-        journey = {"segments": [dict(segment, departure_time="06:00", duration_mins=260, price_try=900.0)],
-                   "total_price_try": 900.0}
-        return _to_option(planner._journey_candidate(journey, "2030-10-27"), 60.0)
 
     def _engine_train(self, leg):
         planner, _ = make_engine_planner({("ATH", "PRG"): [
@@ -778,29 +436,6 @@ class LegSourceTests(unittest.TestCase):
         train = self._engine_train(self._engine_leg(source="   ", price_is_estimated=None))
         self.assertIsNone(train["source"])
         self.assertIsNone(train["price_is_estimated"])
-
-    def test_legacy_router_segment_keeps_source_and_price_flag(self):
-        option = self._legacy_option({
-            "type": "bus", "operator": "FlixBus", "from": "Bratislava", "to": "Praha",
-            "source": "flixbus", "price_is_estimated": False,
-        })
-        leg = option["legs"][0]
-        self.assertEqual(leg["source"], "flixbus")
-        self.assertIs(leg["price_is_estimated"], False)
-
-    def test_legacy_router_segment_without_source_maps_to_null(self):
-        option = self._legacy_option({"type": "train", "operator": "RegioJet",
-                                      "from": "Bratislava", "to": "Praha"})
-        leg = option["legs"][0]
-        self.assertIsNone(leg["source"])
-        self.assertIsNone(leg["price_is_estimated"])
-
-    def test_legacy_flight_legs_carry_null_source(self):
-        planner, _ = make_planner(OUTBOUND_TABLE)
-        leg = planner.plan_trip("ATH", "PRG", ["2026-10-27"], include_side_routes=False)["options"][0]["legs"][0]
-        self.assertEqual(leg["type"], "flight")
-        self.assertIsNone(leg["source"])
-        self.assertIsNone(leg["price_is_estimated"])
 
     def test_engine_legs_keep_coords(self):
         leg = self._engine_leg(from_coord={"lat": 37.9364, "lon": 23.9445}, to_coord={"lat": 50.1009, "lon": 14.2599})

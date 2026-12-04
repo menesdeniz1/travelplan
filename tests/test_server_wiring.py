@@ -208,14 +208,14 @@ class GroundProviderWiringTests(unittest.TestCase):
         self.assertIsInstance(rail.timetable_maps_provider, GoogleMapsTransitProvider)
         self.assertIsInstance(rail.bus_from_price_provider, ObiletFromPrices)
 
-    def test_route_engine_trip_planner_router_and_daemon_share_it(self):
+    def test_route_engine_trip_planner_and_daemon_share_it(self):
         rail = server_v2.rail_provider
-        self.assertIs(server_v2.multimodal_router.rail_provider, rail)
         self.assertIs(server_v2.route_engine.ground_provider, rail)
-        self.assertIs(server_v2.trip_planner.router, server_v2.multimodal_router)
         self.assertIs(server_v2.trip_planner.route_engine, server_v2.route_engine)
         self.assertIs(server_v2.daemon_tracker.rail_provider, rail)
-        self.assertIs(server_v2.daemon_tracker.multimodal_router.rail_provider, rail)
+        # Classic watches' multimodal check runs on the same planner (route engine) as trip watches
+        self.assertIs(server_v2.daemon_tracker.trip_planner, server_v2.trip_planner)
+        self.assertIs(server_v2.route_engine.flight_provider, server_v2.google_flights_provider)
 
     def test_health_reports_the_real_sources_as_json(self):
         search_log = SearchLog(":memory:")

@@ -8,11 +8,8 @@ from travel_engine import telegram_bot as tb
 from travel_engine.daemon_tracker import TRIP_QUERY_KEYS, _option_price
 from travel_engine.trip_planner import (
     TripPlanner,
-    _legacy_real_only,
-    _legacy_real_option,
     _rank_total,
 )
-from travel_engine.route_engine import REAL_ONLY_EMPTY_WARNING
 
 STATIC = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
 
@@ -31,7 +28,7 @@ class RecordingEngine:
 class PlannerRealOnlyTests(unittest.TestCase):
     def test_flag_is_passed_to_the_engine_only_when_set(self):
         engine = RecordingEngine()
-        planner = TripPlanner(None, None, route_engine=engine)
+        planner = TripPlanner(None, route_engine=engine)
         result = planner.plan_trip("Atina", "Prag", ["2030-10-28"], real_data_only=True)
         self.assertIs(engine.calls[-1]["real_data_only"], True)
         self.assertIs(result["query"]["real_data_only"], True)
@@ -40,7 +37,7 @@ class PlannerRealOnlyTests(unittest.TestCase):
 
     def test_planner_default_is_small_bag_and_no_real_only(self):
         engine = RecordingEngine()
-        planner = TripPlanner(None, None, route_engine=engine)
+        planner = TripPlanner(None, route_engine=engine)
         result = planner.plan_trip("Atina", "Prag", ["2030-10-28"])
         self.assertIs(engine.calls[-1]["cabin_bag"], False)
         self.assertIs(engine.calls[-1]["checked_bag"], False)
@@ -54,41 +51,6 @@ class PlannerRealOnlyTests(unittest.TestCase):
         ]
         self.assertEqual(min(options, key=_rank_total)["true_total_try"], 400.0)
         self.assertEqual(_rank_total({"true_total_try": 250.0}), 250.0)  # no ranking value: the known total
-
-
-class LegacyRealOnlyTests(unittest.TestCase):
-    def test_legacy_filter_drops_estimated_legs_and_night_waits(self):
-        clean = {"kind": "direct", "night_wait": False, "has_estimated_segments": False,
-                 "legs": [{"type": "flight", "is_estimated": False, "price_is_estimated": False}]}
-        estimated = {"kind": "side_route", "night_wait": False, "has_estimated_segments": True,
-                     "legs": [{"type": "train", "is_estimated": True, "price_is_estimated": True}]}
-        night = {"kind": "direct", "night_wait": True, "has_estimated_segments": False,
-                 "legs": [{"type": "flight", "is_estimated": False, "price_is_estimated": False}]}
-        self.assertTrue(_legacy_real_option(clean))
-        self.assertFalse(_legacy_real_option(estimated))
-        self.assertFalse(_legacy_real_option(night))
-
-    def test_legacy_result_keeps_only_real_options_and_recomputes_picks(self):
-        clean = {"kind": "direct", "night_wait": False, "has_estimated_segments": False, "true_total_try": 900.0,
-                 "legs": [{"type": "flight", "is_estimated": False, "price_is_estimated": False}]}
-        estimated = {"kind": "side_route", "night_wait": False, "has_estimated_segments": True,
-                     "true_total_try": 100.0, "legs": [{"type": "train", "is_estimated": True}]}
-        raw = {"query": {}, "options": [clean, estimated], "best_direct": clean, "best_side_route": estimated,
-               "cheapest_direct": clean, "cheapest_side_route": estimated}
-        kept, out = _legacy_real_only([clean, estimated], raw)
-        self.assertEqual(kept, [clean])
-        self.assertIsNone(out["best_side_route"])
-        self.assertIsNone(out["cheapest_side_route"])
-        self.assertIs(out["cheapest_direct"], clean)
-        self.assertIs(out["query"]["real_data_only"], True)
-
-    def test_legacy_result_with_nothing_left_says_so(self):
-        estimated = {"kind": "side_route", "night_wait": False, "has_estimated_segments": True,
-                     "legs": [{"type": "train", "is_estimated": True}]}
-        raw = {"query": {}, "options": [estimated]}
-        kept, out = _legacy_real_only([estimated], raw)
-        self.assertEqual(kept, [])
-        self.assertIn(REAL_ONLY_EMPTY_WARNING, out["warnings"])
 
 
 class DaemonUnknownPriceTests(unittest.TestCase):

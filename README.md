@@ -96,7 +96,7 @@ Ara bacaklar için kaynak sırası şöyledir (ayrıntı için [ARCHITECTURE.md]
 ### Takipler ve arka plan taraması
 
 - **Kurallı takip (trip watch):** direkt uçuş bütçesi ve yan yol bütçesi ile birlikte tüm arama kuralları saklanır. Bütçenin altına düşen fiyat için bildirim gelir; önceki bildirilen fiyattan daha düşük olmadıkça tekrar bildirilmez.
-- **Klasik takip:** tek rota için hedef bütçe. Çok modlu tasarruf 1.000 ₺'yi aşarsa da bildirilir.
+- **Klasik takip:** tek rota için hedef bütçe. Doğrudan uçuş fiyatı taranır; çok modlu fırsat (gidiş tarihindeki en ucuz yan yol) rota motoruyla aranır ve bütçe altındaysa ya da doğrudan uçuşa göre tasarruf 1.000 ₺'yi aşarsa bildirilir.
 - **Otomatik tarama:** sunucu açıkken 6 saatte bir çalışır (`TRAVELPLAN_SCAN_INTERVAL`, en az 15 dk). Son taramanın zamanı veritabanında saklanır: başlangıçtan yaklaşık 10 saniye sonra, yalnızca son taramadan bu yana aralık dolmuşsa tarama yapılır. Arayüzdeki tarama düğmesi (`/api/tracker/scan-now`) beklemeden çalıştırır.
 - **Gece ön taraması:** takipli gezi rotaları her gece bir kez, yerel 03:00–05:00 arasında önceden aranır ve önbellek ısıtılır (`TRAVELPLAN_PREFETCH=0` kapatır).
 
@@ -126,8 +126,7 @@ Telegram komutları yalnızca `telegram_chat_id` olarak kayıtlı sohbetten kabu
 
 Tarih biçimleri: `28.10`, `28.10.2026`, `2026-10-28`, `yarın`, `bugün`. Yıl verilmezse en yakın gelecek tarih alınır.
 
-- `/ara` doğrudan uçuşları ve eski çok modlu yönlendiriciyi (`multimodal_router.py`) kullanır.
-- `/gezi` rota motorunu kullanır.
+- `/ara` ve `/gezi` rota motorunu kullanır. `/ara`, `/gezi`'nin varsayılanlarıyla tek tarihte arar; yanıtta en ucuz direkt uçuş ve yan rota önerileri ayrı bölümlerdedir.
 - `/takip`, o sohbetteki son `/ara` veya `/gezi` sorgusunu saklar. Bu bilgi bellekte tutulur; sunucu yeniden başlarsa kaybolur.
 
 **Kurulum:** Telegram'da `@BotFather` ile bot oluşturun, botunuza `/start` yazın, chat ID'nizi (ör. `@userinfobot`) öğrenin. Ardından arayüzdeki **Telegram** düğmesinden token ve chat ID'yi girip *Test Bildirimi Gönder* ile deneyin. Alternatif olarak `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` ortam değişkenlerini kullanabilirsiniz; `config.json` içinde bu alanlar varsa onlar öncelikli olur.
@@ -357,7 +356,7 @@ travel_engine/
   observations.py             Gözlenen en düşük uçuş fiyatları
   replay.py                   Kaynak çağrılarını kaydetme ve tekrar oynatma
   trip_planner.py             Kurallı arama girişi; motoru çağırır, sonuçları biçimlendirir
-  multimodal_router.py        Çok modlu yönlendirici (Telegram /ara, takip tarayıcısı, planlayıcının eski yolu)
+  journey_common.py           Motordan bağımsız yardımcılar: uçuş saati okuma, gece penceresi, operatör bağlantısı
   costs.py, roundtrip.py, flexdates.py, advisor.py   Maliyet/risk, gidiş-dönüş, esnek tarih, al/bekle
   airports.py, geo_clusters.py, data/                 Havalimanları, şehir kümeleri, merkezler
   fx.py                       EUR/TRY ve diğer kurlar
