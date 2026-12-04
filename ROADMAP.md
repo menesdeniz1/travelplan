@@ -59,7 +59,7 @@ Direkt A ➔ B pahalıysa, araya bir veya birkaç ara durak (C, D) koyarak daha 
 | **A ✈ C ✈ D 🚆 B** — arada ayrı biletli ucuz uçuşlar | Atina ✈ Budapeşte ✈ … 🚆 Prag | ✅ Motor destekler (düşük maliyetli hub listesi) |
 | **A → C (1 gece) → B** — durakta gezme | İstanbul 🚌 Selanik (gezi) ✈ Bratislava 🚆 Viyana 🚆 Prag | ⚠️ Minimum kalış var; gezi rotası arayışı yok |
 
-**Hedef motor:** şehirleri düğüm, uçuş/tren/otobüs seferlerini kenar kabul eden bir graf üzerinde; saat ve aktarma payı kurallarına uyan en iyi K zinciri bulmak. → Uygulandı (`travel_engine/route_engine.py`).
+**Hedef motor:** şehirleri düğüm, uçuş/tren/otobüs seferlerini kenar kabul eden bir graf üzerinde; saat ve aktarma payı kurallarına uyan en iyi K zinciri bulmak. → Uygulandı (`travel_engine/route_engine/`).
 
 ### Kaç durak? İki ayrı mod
 
