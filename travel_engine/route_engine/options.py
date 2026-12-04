@@ -17,6 +17,7 @@ from .constants import (
     BADGE_LOW_RISK,
     DATE_FMT,
     MAPS_BUDGET_WARNING,
+    google_blocked_warning,
     MAX_OPTIONS_PER_FLIGHT_SET,
     NEAR_MISS_MAX,
     NEAR_MISS_SAVING,
@@ -41,6 +42,17 @@ def _provider_stats(provider: Any) -> Dict[str, Any]:
         except Exception:
             return {}
     return {}
+
+def _google_block_counts(run: "_Run") -> Tuple[int, int]:
+    """(pages Google blocked, searches refused during the cooldown) since this run started."""
+    start = run.flight_stats_start or {}
+    end = _provider_stats(run.engine.flight_provider) if run.engine is not None else {}
+
+    def diff(key: str) -> int:
+        return max(0, int(end.get(key, 0) or 0) - int(start.get(key, 0) or 0))
+
+    return diff("blocked"), diff("refused")
+
 
 def _finish_trace(run: "_Run") -> Dict[str, Any]:
     """The trace of a finished search: phase times plus the run's totals (see SearchTrace).
@@ -377,6 +389,9 @@ class _OptionsMixin:
             run.warnings.append(REAL_ONLY_EMPTY_WARNING)
         if run.maps_budget is not None and run.maps_budget.exhausted:
             run.warnings.append(MAPS_BUDGET_WARNING)
+        blocked, refused = _google_block_counts(run)
+        if blocked or refused:
+            run.warnings.append(google_blocked_warning(blocked, refused))
         if not options and run.places:
             reason = run.no_option_reason()
             if reason:
