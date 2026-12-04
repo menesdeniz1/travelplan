@@ -4,5 +4,11 @@ playwright>=1.40
 # Testler icin
 pytest>=8.0
 
+# Gelistirme: kapsam olcumu (CI ubuntu isi: --cov=travel_engine --cov=server_v2)
+pytest-cov>=5.0
+
+# Gelistirme: lint (yalniz denetim, bicimlendirme yok; kurallar ruff.toml); CI lint isi surumu buradan okur
+ruff>=0.17,<0.18
+
 # Saat dilimleri (zoneinfo); Windows'ta IANA veritabani gerekir (Transitous yerel saatleri)
 tzdata
