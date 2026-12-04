@@ -26,7 +26,7 @@ from travel_engine import daemon_tracker
 from travel_engine.daemon_tracker import DaemonTracker
 from travel_engine.notifier import ALERT_LIMIT, AlertNotifier
 from travel_engine.tracker import PriceTracker
-from travel_engine.trip_planner import TripPlanner
+from travel_engine.trip_planner import ROUTE_SIDE_KINDS, TripPlanner
 
 RET = "2026-11-04"
 DEDUPE_META_PREFIX = "alert_dedupe:"   # travel_engine.notifier.DEDUPE_META_PREFIX
@@ -173,13 +173,16 @@ class _ReviewCase(_Classic):
         res = daemon.scan_watch(watch)
         return [a["multimodal_price"] for a in notifier.multimodal], res, watch
 
-    def trip_side_prices(self):
-        """The rule (trip) watch path on the same data: unchanged by the classic-only filters."""
-        notifier = RecordingNotifier()
+    def trip_side_prices(self, direct_budget_try=None, notifier=None):
+        """The rule (trip) watch path on the same data: its side budget counts the same combinations.
+
+        roundtrip_price still reports the cheapest combination of any kind.
+        """
+        notifier = notifier if notifier is not None else RecordingNotifier()
         daemon = DaemonTracker(tracker=self.tracker, notifier=notifier, provider=self.direct,
                                trip_planner=self.planner, rail_provider=object())
         watch = self.tracker.add_watch(origin="Milano", destination="Barcelona", target_budget_try=6000.0,
-                                       direct_budget_try=None, include_multimodal=False,
+                                       direct_budget_try=direct_budget_try, include_multimodal=False,
                                        trip_query={"depart_dates": [DAY], "return_dates": [RET]})
         res = daemon.scan_watch(watch)
         return [a["multimodal_price"] for a in notifier.multimodal], res
@@ -195,10 +198,20 @@ class DirectOnlyCombinationTests(_ReviewCase):
         self.assertFalse(res["triggered"])
         self.assertIsNone(watch.last_mm_alert_price)
 
-    def test_rule_watch_path_is_unchanged(self):
+    def test_rule_watch_side_alert_skips_direct_plus_direct(self):
         prices, res = self.trip_side_prices()
-        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)
-        self.assertEqual(prices, [DIRECT_ONLY])
+        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)    # still reported
+        self.assertEqual(prices, [])                             # but not a side-route opportunity
+        self.assertIsNone(res["best_side_price"])
+        self.assertFalse(res["triggered"])
+
+    def test_rule_watch_direct_alert_is_unchanged(self):
+        notifier = RecordingNotifier()
+        prices, res = self.trip_side_prices(direct_budget_try=1000.0, notifier=notifier)
+        self.assertEqual(prices, [])
+        self.assertEqual(res["best_direct_price"], 800.0)        # the one-way direct option
+        self.assertEqual([a["current_price"] for a in notifier.direct], [800.0])
+        self.assertTrue(res["triggered"])
 
 
 class CheaperDirectCombinationTests(_ReviewCase):
@@ -209,10 +222,12 @@ class CheaperDirectCombinationTests(_ReviewCase):
         self.assertEqual(prices, [COMBO])           # not the cheaper direct + direct 2800
         self.assertTrue(res["triggered"])
 
-    def test_rule_watch_path_is_unchanged(self):
+    def test_rule_watch_side_alert_uses_the_cheapest_combination_with_a_side_route(self):
         prices, res = self.trip_side_prices()
-        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)
-        self.assertEqual(prices, [DIRECT_ONLY])
+        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)    # cheapest combination of any kind
+        self.assertEqual(prices, [COMBO])                        # not the cheaper direct + direct
+        self.assertEqual(res["best_side_price"], COMBO)
+        self.assertTrue(res["triggered"])
 
 
 class UnknownPriceCombinationTests(_ReviewCase):
@@ -228,10 +243,56 @@ class UnknownPriceCombinationTests(_ReviewCase):
         self.assertFalse(res["triggered"])
         self.assertIsNone(watch.last_mm_alert_price)
 
-    def test_rule_watch_path_is_unchanged(self):
+    def test_rule_watch_side_alert_skips_a_combination_with_an_unpriced_leg(self):
         prices, res = self.trip_side_prices()
-        self.assertEqual(res["roundtrip_price"], UNPRICED_COMBO)
-        self.assertEqual(prices, [UNPRICED_COMBO])
+        self.assertEqual(res["roundtrip_price"], UNPRICED_COMBO)  # still reported
+        self.assertEqual(prices, [])                              # incomplete total: no side alert
+        self.assertIsNone(res["best_side_price"])
+        self.assertFalse(res["triggered"])
+
+
+# Many direct pairs: 4 direct outbounds x 4 direct returns = 16 combinations that all score better
+# than any pair with the cheap but slow side-route outbound (a 10-hour train), so combine_roundtrip's
+# top_n = 10 cut drops every side-route combination from plan["roundtrip"]["combos"].
+MANY_DIRECT_OUT = {("Milano", "Barcelona", DAY): [
+    flight("Iberia", f"0{h}:00 – 0{h + 1}:40", 1700 + 10 * i, "MXP ➔ BCN") for i, h in enumerate((6, 7, 8, 9))]}
+MANY_DIRECT_RETURN = {("Barcelona", "Milano", RET): [
+    flight("Vueling", f"1{h}:00 – 1{h + 1}:40", 2000 + 10 * i, "BCN ➔ MXP") for i, h in enumerate((4, 5, 6, 7))]}
+SLOW_SIDE_SEGMENTS = {("Girona", "Barcelona"): [seg("Girona", "Barcelona-Sants", "10:00", 600, 300)]}
+SLOW_SIDE_COMBO = SIDE_OUT + 2000.0      # the side outbound with the cheapest return
+
+
+class SideCombinationOutsideTopNTests(_ReviewCase):
+    TABLE = {**MANY_DIRECT_OUT, **SIDE_TABLE, **MANY_DIRECT_RETURN}
+    SEGMENTS = SLOW_SIDE_SEGMENTS
+
+    def assert_side_combos_are_cut(self, plan):
+        combos = plan["roundtrip"]["combos"]
+        self.assertEqual(len(combos), 10)
+        kinds = {(c["outbound"]["kind"], c["return"]["kind"]) for c in combos}
+        self.assertEqual(kinds, {("direct", "direct")})
+        side = plan["roundtrip"]["cheapest_side_combo"]
+        self.assertEqual(side["total_try"], SLOW_SIDE_COMBO)
+        self.assertIn(side["outbound"]["kind"], ROUTE_SIDE_KINDS)
+
+    def test_classic_round_trip_alerts_on_a_side_combination_outside_the_top_n(self):
+        prices, res, watch = self.classic_mm_prices()
+        self.assertEqual(prices, [SLOW_SIDE_COMBO])
+        self.assertTrue(res["triggered"])
+        self.assertEqual(watch.last_mm_alert_price, SLOW_SIDE_COMBO)
+        plan = self.planner.plan_trip(origin="Milano", destination="Barcelona", depart_dates=[DAY],
+                                      return_dates=[RET], flight_search_budget=6, max_stops=1)
+        self.assert_side_combos_are_cut(plan)
+
+    def test_rule_round_trip_alerts_on_a_side_combination_outside_the_top_n(self):
+        prices, res = self.trip_side_prices()
+        self.assertEqual(prices, [SLOW_SIDE_COMBO])
+        self.assertEqual(res["best_side_price"], SLOW_SIDE_COMBO)
+        self.assertEqual(res["roundtrip_price"], 1700.0 + 2000.0)   # cheapest of the shown combinations
+        self.assertTrue(res["triggered"])
+        plan = self.planner.plan_trip(origin="Milano", destination="Barcelona", depart_dates=[DAY],
+                                      return_dates=[RET])
+        self.assert_side_combos_are_cut(plan)
 
 
 class RoundTripHelperFlagTests(unittest.TestCase):

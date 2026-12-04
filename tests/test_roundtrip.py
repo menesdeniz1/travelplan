@@ -7,6 +7,7 @@ from travel_engine.roundtrip import (
     BADGE_CHEAPEST,
     BADGE_FASTEST,
     SIDE_CANDIDATES,
+    cheapest_side_combo,
     combine_roundtrip,
 )
 
@@ -215,6 +216,58 @@ class CrossTimezoneTests(unittest.TestCase):
                "depart_utc": "2026-10-21T09:00:00Z", "arrive_utc": "2026-10-21T11:00:00Z"}
         combos = combine_roundtrip([self._out()], [ret])
         self.assertEqual(combos[0]["stay_hours"], 24.0)
+
+
+SIDE_KINDS = ("side_route", "via_separate", "ground", "multi_flight")
+
+
+class CheapestSideComboTests(unittest.TestCase):
+    def test_chosen_before_the_top_n_cut_and_combos_unchanged(self):
+        side = _opt("side_route", "2026-10-20T06:00", "2026-10-20T20:00", 500, score=9000)
+        outs = [_opt("direct", "2026-10-20T08:00", "2026-10-20T10:00", 1000 + i, score=1100 + i) for i in range(4)]
+        rets = [_opt("direct", "2026-10-23T18:00", "2026-10-23T20:00", 1000 + i, score=1100 + i) for i in range(4)]
+        before = combine_roundtrip(outs + [side], rets)
+        combo = cheapest_side_combo(outs + [side], rets, SIDE_KINDS)
+        self.assertIs(combo["outbound"], side)
+        self.assertEqual(combo["total_try"], 1500.0)
+        self.assertEqual(combo["badges"], [])
+        self.assertNotIn(side, [c["outbound"] for c in before])     # cut by top_n = 10
+        self.assertEqual(combine_roundtrip(outs + [side], rets), before)
+
+    def test_priced_side_routes_outside_the_side_candidates_cut_are_paired(self):
+        # SIDE_CANDIDATES + 1 better-scored direct outbounds push the cheap, slow side route past the cut
+        outs = [_opt("direct", "2026-10-20T08:00", "2026-10-20T10:00", 1000 + i, score=1100 + i)
+                for i in range(SIDE_CANDIDATES + 1)]
+        side = _opt("side_route", "2026-10-20T06:00", "2026-10-20T20:00", 500, score=9000, unknown_price_legs=0)
+        unpriced = _opt("side_route", "2026-10-20T06:00", "2026-10-20T20:00", 400, score=9500,
+                        unknown_price_legs=1)
+        before = combine_roundtrip(outs, [RET_LATE], top_n=100)
+        after = combine_roundtrip(outs + [side, unpriced], [RET_LATE], top_n=100)
+        self.assertEqual(after, before)             # combine_roundtrip's candidates are not widened
+        self.assertEqual(len(after), SIDE_CANDIDATES)
+        combo = cheapest_side_combo(outs + [side, unpriced], [RET_LATE], SIDE_KINDS)
+        self.assertIs(combo["outbound"], side)
+        self.assertEqual(combo["total_try"], 1500.0)
+
+    def test_needs_a_side_route_on_one_side(self):
+        self.assertIsNone(cheapest_side_combo([OUT], [RET_LATE], SIDE_KINDS))
+        side_return = _opt("ground", "2026-10-23T08:00", "2026-10-23T20:00", 300)
+        self.assertIs(cheapest_side_combo([OUT], [RET_LATE, side_return], SIDE_KINDS)["return"], side_return)
+
+    def test_unknown_ticket_prices_are_skipped(self):
+        unpriced = _opt("side_route", "2026-10-20T06:00", "2026-10-20T12:00", 300, unknown_price_legs=1)
+        legacy = _opt("side_route", "2026-10-20T06:00", "2026-10-20T12:00", 350, price_complete=False)
+        priced = _opt("side_route", "2026-10-20T06:00", "2026-10-20T12:00", 700,
+                      unknown_price_legs=0, unknown_price_parts=["transfers"])
+        combo = cheapest_side_combo([unpriced, legacy, priced], [RET_LATE], SIDE_KINDS)
+        self.assertIs(combo["outbound"], priced)
+
+    def test_same_stay_rules_as_combine_roundtrip(self):
+        side = _opt("side_route", "2026-10-20T06:00", "2026-10-20T12:00", 500)
+        short_stay = _opt("direct", "2026-10-20T20:00", "2026-10-20T22:00", 100)
+        self.assertIsNone(cheapest_side_combo([side], [short_stay], SIDE_KINDS, min_stay_hours=24))
+        self.assertIsNotNone(cheapest_side_combo([side], [short_stay], SIDE_KINDS))
+        self.assertIsNone(cheapest_side_combo([side], [RET_LATE], SIDE_KINDS, max_stay_days=1))
 
 
 if __name__ == "__main__":

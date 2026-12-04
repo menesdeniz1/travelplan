@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import Dict, Optional, Any, List
 from .models import TripWatch
 from .money import record_currency
-from .storage import get_store, import_legacy_json, resolve_db_path, utc_now_iso
+from .storage import Store, get_meta, get_store, import_legacy_json, resolve_db_path, set_meta, utc_now_iso
 
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,54 @@ def _insert_watch_rows(conn: sqlite3.Connection, items: Dict[str, Any]) -> int:
     rows = [(wid, json.dumps(item, ensure_ascii=False), now) for wid, item in items.items()]
     conn.executemany("INSERT OR REPLACE INTO watches (id, data, updated_at) VALUES (?, ?, ?)", rows)
     return len(rows)
+
+
+# One-time state migration (recorded in meta as "migrated:<name>", like import_legacy_json).
+ROUNDTRIP_SIDE_RESET_MIGRATION = "roundtrip_side_alert_reset"
+
+
+def reset_roundtrip_side_alerts(store: Store) -> List[str]:
+    """Clear the "side" alert record of round-trip trip watches, once per database.
+
+    Before the side budget of a round-trip trip watch (trip_query with return_dates) counted only
+    combinations with a side route and known ticket prices, its last_trip_alert["side"] could hold a
+    direct + direct or incomplete total. Such a lower value would suppress the first alert on the new
+    price (_should_alert), so it is dropped. One-way watches, classic watches and the "direct" record
+    are left alone. Rows that cannot be parsed are left as they are.
+
+    Runs in one transaction that also records ``migrated:<name>`` in meta, so it runs at most once.
+    Returns the ids of the watches changed (empty when it had already run).
+    """
+    meta_key = f"migrated:{ROUNDTRIP_SIDE_RESET_MIGRATION}"
+    if store.get_meta(meta_key) is not None:
+        return []
+    with store.transaction() as conn:
+        if get_meta(conn, meta_key) is not None:
+            return []
+        changed: List[str] = []
+        now = utc_now_iso()
+        for wid, data in conn.execute("SELECT id, data FROM watches").fetchall():
+            try:
+                item = json.loads(data)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(item, dict):
+                continue
+            query = item.get("trip_query")
+            alerts = item.get("last_trip_alert")
+            if not (isinstance(query, dict) and query.get("return_dates")):
+                continue
+            if not (isinstance(alerts, dict) and "side" in alerts):
+                continue
+            alerts = {k: v for k, v in alerts.items() if k != "side"}
+            item["last_trip_alert"] = alerts or None
+            conn.execute("UPDATE watches SET data = ?, updated_at = ? WHERE id = ?",
+                         (json.dumps(item, ensure_ascii=False), now, wid))
+            changed.append(wid)
+        set_meta(conn, meta_key, f"cleared {len(changed)} side alert record(s) at {now}")
+    if changed:
+        logger.info("Cleared the side alert record of %d round-trip trip watch(es)", len(changed))
+    return changed
 
 
 class PriceTracker:
@@ -171,6 +219,21 @@ class PriceTracker:
                 self._store, "watches", self.storage_path, "watches",
                 _validate_legacy_watches, _insert_watch_rows,
             )
+            try:
+                cleared = reset_roundtrip_side_alerts(self._store)
+            except Exception:
+                # Nothing is recorded in meta, so the next load runs it again. Watches loaded in the
+                # meantime keep their stored "side" record in memory until then (see below).
+                cleared = []
+                logger.exception("Could not clear round-trip side alert records in %s", self.db_path)
+            # A watch already in memory (an earlier load ran while the reset failed) would write its
+            # old "side" record back on the next save: drop it there too.
+            for wid in cleared:
+                watch = self.watches.get(wid)
+                if watch is not None and isinstance(watch.last_trip_alert, dict) \
+                        and "side" in watch.last_trip_alert:
+                    rest = {k: v for k, v in watch.last_trip_alert.items() if k != "side"}
+                    watch.last_trip_alert = rest or None
             try:
                 rows = self._store.query("SELECT id, data FROM watches ORDER BY rowid")
             except sqlite3.Error as e:

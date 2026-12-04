@@ -28,13 +28,19 @@ Algorithm: each side is sorted by score and only its best ``SIDE_CANDIDATES`` (3
 paired, which bounds the work at 900 pairs. A good pair can therefore be missed if both of its
 options rank outside the top 30 on their side. Combinations are sorted by score, then total, then
 stay, and cut to ``top_n``.
+
+``cheapest_side_combo`` picks, from the same pairs (same stay rules) and before the ``top_n`` cut, the
+cheapest combination (each side's priced side-route options are candidates even outside the
+``SIDE_CANDIDATES`` cut) with a side route on at least one side and known ticket prices on both sides
+(``option_price``). Watches compare it with their side budget: a cheap but slow side-route pair can
+rank outside the ``top_n`` combinations when there are many direct pairs.
 """
 
 from __future__ import annotations
 
 import math
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 from travel_engine.money import add_try_money
 
 SIDE_CANDIDATES = 30
@@ -69,6 +75,31 @@ def _usable_price(value: Any) -> Optional[float]:
     if not math.isfinite(price) or price <= 0:
         return None
     return round(price, 2)
+
+
+def option_price(option: Any) -> Optional[float]:
+    """True total price of a planner option, or None when it has none.
+
+    Every ticket price must be known: an option with unknown ticket legs (unknown_price_legs > 0)
+    has no usable total and yields None. Unknown extras (transfers, baggage, hotel) do not prevent
+    a reading; they are noted in the alert instead. When unknown_price_legs is absent (legacy planner
+    output), price_complete False yields None.
+    """
+    if not isinstance(option, dict):
+        return None
+    if "unknown_price_legs" in option:
+        try:
+            if int(option.get("unknown_price_legs") or 0) > 0:
+                return None
+        except (TypeError, ValueError):
+            return None
+    elif option.get("price_complete") is False:
+        return None
+    try:
+        value = option.get("true_total_try")
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _parse_ts(value: Any) -> Optional[datetime]:
@@ -113,7 +144,13 @@ class _Side:
         self.score = score
 
 
-def _prepare(options: List[Dict[str, Any]], time_value: float) -> List[_Side]:
+def _prepare(options: List[Dict[str, Any]], time_value: float,
+             extra_kinds: Optional[frozenset] = None) -> List[_Side]:
+    """Usable options, best score first, cut to SIDE_CANDIDATES.
+
+    With extra_kinds, options of those kinds with known ticket prices (option_price) that fall
+    outside the cut are kept as well, after the first SIDE_CANDIDATES (cheapest_side_combo only).
+    """
     sides: List[_Side] = []
     for option in options or []:
         if not isinstance(option, dict):
@@ -151,7 +188,11 @@ def _prepare(options: List[Dict[str, Any]], time_value: float) -> List[_Side]:
             score = _fallback_score(option, price, duration_mins, time_value)
         sides.append(_Side(option, price, depart, arrive, depart_utc, arrive_utc, duration_mins, score))
     sides.sort(key=lambda s: s.score)
-    return sides[:SIDE_CANDIDATES]
+    kept = sides[:SIDE_CANDIDATES]
+    if extra_kinds:
+        kept += [s for s in sides[SIDE_CANDIDATES:]
+                 if s.option.get("kind") in extra_kinds and option_price(s.option) is not None]
+    return kept
 
 
 def _label(option: Dict[str, Any]) -> str:
@@ -159,29 +200,24 @@ def _label(option: Dict[str, Any]) -> str:
     return KIND_LABELS.get(kind, kind or "Bilinmeyen")
 
 
-def combine_roundtrip(
+def _all_pairs(
     outbound_options: List[Dict[str, Any]],
     return_options: List[Dict[str, Any]],
-    min_stay_hours: float = 0.0,
-    max_stay_days: Optional[float] = None,
-    top_n: int = 10,
-    time_value_try_per_hour: float = 150.0,
-) -> List[Dict[str, Any]]:
-    """Pair outbound and return options into round-trip combinations, best score first.
+    min_stay_hours: float,
+    max_stay_days: Optional[float],
+    time_value_try_per_hour: float,
+    extra_kinds: Optional[frozenset] = None,
+) -> List[Tuple[Tuple, Dict[str, Any]]]:
+    """Every valid pair as (sort key, {"combo": ..., "travel": ...}), best sort key first.
 
-    - A pair is kept when ``return.depart_at >= outbound.arrive_at + min_stay_hours``
-      (``min_stay_hours`` is clamped to >= 0).
-    - If ``max_stay_days`` is given, the stay must also be at most that many days.
-    - ``top_n`` caps the result (<= 0 or empty inputs give ``[]``).
+    extra_kinds widens each side's candidates (see _prepare); combine_roundtrip never passes it.
     """
-    if top_n is None or int(top_n) <= 0:
-        return []
     time_value = float(time_value_try_per_hour)
     min_stay = timedelta(hours=max(0.0, float(min_stay_hours or 0.0)))
     max_stay = None if max_stay_days is None else timedelta(days=float(max_stay_days))
 
-    outs = _prepare(outbound_options, time_value)
-    rets = _prepare(return_options, time_value)
+    outs = _prepare(outbound_options, time_value, extra_kinds)
+    rets = _prepare(return_options, time_value, extra_kinds)
 
     pairs: List[Tuple[Tuple, Dict[str, Any]]] = []
     for out in outs:
@@ -216,6 +252,28 @@ def combine_roundtrip(
             pairs.append(((score, total, stay_hours, combo["label"]), {"combo": combo, "travel": travel}))
 
     pairs.sort(key=lambda item: item[0])
+    return pairs
+
+
+def combine_roundtrip(
+    outbound_options: List[Dict[str, Any]],
+    return_options: List[Dict[str, Any]],
+    min_stay_hours: float = 0.0,
+    max_stay_days: Optional[float] = None,
+    top_n: int = 10,
+    time_value_try_per_hour: float = 150.0,
+) -> List[Dict[str, Any]]:
+    """Pair outbound and return options into round-trip combinations, best score first.
+
+    - A pair is kept when ``return.depart_at >= outbound.arrive_at + min_stay_hours``
+      (``min_stay_hours`` is clamped to >= 0).
+    - If ``max_stay_days`` is given, the stay must also be at most that many days.
+    - ``top_n`` caps the result (<= 0 or empty inputs give ``[]``).
+    """
+    if top_n is None or int(top_n) <= 0:
+        return []
+    pairs = _all_pairs(outbound_options, return_options, min_stay_hours, max_stay_days,
+                       time_value_try_per_hour)
     shown = [item[1] for item in pairs[: int(top_n)]]
     if not shown:
         return []
@@ -226,3 +284,36 @@ def combine_roundtrip(
     cheapest["combo"]["badges"].append(BADGE_CHEAPEST)
     fastest["combo"]["badges"].append(BADGE_FASTEST)
     return [s["combo"] for s in shown]
+
+
+def cheapest_side_combo(
+    outbound_options: List[Dict[str, Any]],
+    return_options: List[Dict[str, Any]],
+    side_kinds: Sequence[str],
+    min_stay_hours: float = 0.0,
+    max_stay_days: Optional[float] = None,
+    time_value_try_per_hour: float = 150.0,
+) -> Optional[Dict[str, Any]]:
+    """Cheapest combination with a side route on at least one side and known ticket prices on both.
+
+    Pairs are built exactly as in ``combine_roundtrip`` (same arguments, same stay rules), but the
+    choice is made over all of them, not only the ``top_n`` best-scored ones. On each side, options of
+    a ``side_kinds`` kind with known ticket prices are candidates even when they rank outside the
+    ``SIDE_CANDIDATES`` best-scored ones (``combine_roundtrip``'s candidates are not widened). A side counts as a
+    side route when its ``kind`` is in ``side_kinds``; its ticket prices are known when
+    ``option_price`` gives a value. Ties go to the better sort key (score, then stay, then label).
+    The result has the ``combine_roundtrip`` combination shape (``badges`` empty), or is None.
+    """
+    kinds = frozenset(side_kinds)
+    for _, item in sorted(
+            _all_pairs(outbound_options, return_options, min_stay_hours, max_stay_days,
+                       time_value_try_per_hour, extra_kinds=kinds),
+            key=lambda pair: (pair[1]["combo"]["total_try"], pair[0])):
+        combo = item["combo"]
+        out, ret = combo["outbound"], combo["return"]
+        if out.get("kind") not in kinds and ret.get("kind") not in kinds:
+            continue
+        if option_price(out) is None or option_price(ret) is None:
+            continue
+        return combo
+    return None

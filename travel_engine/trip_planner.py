@@ -21,7 +21,7 @@ from travel_engine.flexdates import expand_flex_dates, flex_summary
 from travel_engine.providers.base import FlightProvider
 from travel_engine.money import add_try_money, ensure_leg_price
 from travel_engine.journey_common import DEFAULT_TIME_VALUE_TRY_PER_HOUR
-from travel_engine.roundtrip import combine_roundtrip
+from travel_engine.roundtrip import cheapest_side_combo, combine_roundtrip
 
 logger = logging.getLogger(__name__)
 
@@ -185,7 +185,9 @@ class TripPlanner:
           gets "flex" = flex_summary(...) against the first requested date. Outbound only.
         - return_dates: a second search destination -> origin using return_arrive_by, return_depart_after,
           return_via (same search rules otherwise). The result gets "roundtrip" = {"return": <result for
-          the return>, "combos": combine_roundtrip(outbound, return, min_stay_hours)}.
+          the return>, "combos": combine_roundtrip(outbound, return, min_stay_hours), "cheapest_side_combo":
+          cheapest_side_combo(...)} (the cheapest combination with a ROUTE_SIDE_KINDS side and known
+          ticket prices on both sides, chosen before the combos' top_n cut; None if there is none).
         - search_log is set: the result gets "advice" (advisor.advice_for_route for the first date and the
           best option's price); the value is None if the advice could not be computed.
         """
@@ -229,6 +231,10 @@ class TripPlanner:
                 "return": return_result,
                 "combos": combine_roundtrip(
                     all_options, return_all, min_stay_hours=min_stay_hours,
+                    time_value_try_per_hour=time_value),
+                # Watches' side budget: chosen among all pairs, not only the top_n combos above
+                "cheapest_side_combo": cheapest_side_combo(
+                    all_options, return_all, ROUTE_SIDE_KINDS, min_stay_hours=min_stay_hours,
                     time_value_try_per_hour=time_value),
             }
 

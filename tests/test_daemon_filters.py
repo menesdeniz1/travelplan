@@ -374,7 +374,8 @@ class TripWatchRouteOptionTests(DaemonFilterTestBase):
                           "include_side_routes"})
 
     def test_round_trip_alert_uses_cheapest_combo_total_against_side_budget(self):
-        out = _option_dict("direct", 4000.0,
+        # The outbound is a side route: a round-trip side alert needs one on at least one side.
+        out = _option_dict("side_route", 4000.0,
                            [_leg_dict("flight", "Ryanair", "ATH", "BTS", "2030-10-27T07:55", "2030-10-27T09:10", 4000.0)],
                            "2030-10-27T07:55", "2030-10-27T09:10", 75)
         back_a = _option_dict("direct", 2500.0,
@@ -387,7 +388,7 @@ class TripWatchRouteOptionTests(DaemonFilterTestBase):
             {"outbound": out, "return": back_a, "total_try": 6500.0, "stay_hours": 100.0, "label": "a"},
             {"outbound": out, "return": back_b, "total_try": 7000.0, "stay_hours": 100.0, "label": "b"},
         ]
-        plan = {"options": [out], "warnings": [], "cheapest_direct": out, "best_direct": out,
+        plan = {"options": [out], "warnings": [], "cheapest_side_route": out, "best_side_route": out,
                 "roundtrip": {"return": {}, "combos": combos}}
         daemon, _ = self.make_trip_daemon(plan)
         watch = self.make_watch(trip_query=dict(OLD_TRIP_QUERY, return_dates=["2030-11-02"]),
@@ -407,7 +408,7 @@ class TripWatchRouteOptionTests(DaemonFilterTestBase):
         self.assertTrue(alert["segments_summary"].startswith("Gidiş-dönüş"))
 
     def test_round_trip_over_side_budget_does_not_alert(self):
-        out = _option_dict("direct", 4000.0, [], "2030-10-27T07:55", "2030-10-27T09:10", 75)
+        out = _option_dict("side_route", 4000.0, [], "2030-10-27T07:55", "2030-10-27T09:10", 75)
         back = _option_dict("direct", 5000.0, [], "2030-11-02T06:00", "2030-11-02T08:00", 120)
         plan = {"options": [out], "warnings": [], "roundtrip": {"return": {}, "combos": [
             {"outbound": out, "return": back, "total_try": 9000.0, "stay_hours": 100.0}]}}
@@ -418,6 +419,69 @@ class TripWatchRouteOptionTests(DaemonFilterTestBase):
         self.assertFalse(res["triggered"])
         self.assertEqual(self.notifier.mm_alerts, [])
         self.assertEqual(res["roundtrip_price"], 9000.0)
+
+    def _round_trip_scan(self, combos, options=(), target_budget_try=7000.0, direct_budget_try=None, **plan_extra):
+        plan = {"options": list(options), "warnings": [], "roundtrip": {"return": {}, "combos": combos}}
+        plan.update(plan_extra)
+        daemon, _ = self.make_trip_daemon(plan)
+        watch = self.make_watch(trip_query=dict(OLD_TRIP_QUERY, return_dates=["2030-11-02"]),
+                                target_budget_try=target_budget_try, direct_budget_try=direct_budget_try)
+        return daemon.scan_watch(watch)
+
+    def test_round_trip_direct_plus_direct_is_not_a_side_alert(self):
+        out = _option_dict("direct", 2000.0, [], "2030-10-27T07:55", "2030-10-27T09:10", 75)
+        back = _option_dict("direct", 2500.0, [], "2030-11-02T06:00", "2030-11-02T08:00", 120)
+        res = self._round_trip_scan([{"outbound": out, "return": back, "total_try": 4500.0, "stay_hours": 100.0}],
+                                    options=[out])
+        self.assertEqual(res["roundtrip_price"], 4500.0)     # still reported
+        self.assertIsNone(res["best_side_price"])
+        self.assertFalse(res["triggered"])
+        self.assertEqual(self.notifier.mm_alerts, [])
+
+    def test_round_trip_side_alert_skips_cheaper_direct_and_unpriced_combinations(self):
+        direct_out = _option_dict("direct", 2000.0, [], "2030-10-27T07:55", "2030-10-27T09:10", 75)
+        unpriced_side = dict(_option_dict("side_route", 1000.0, [], "2030-10-27T08:00", "2030-10-27T12:00", 240),
+                             unknown_price_legs=1)
+        side = dict(_option_dict("ground", 3000.0, [], "2030-10-27T06:00", "2030-10-27T14:00", 480),
+                    unknown_price_parts=["transfers"])
+        back = dict(_option_dict("direct", 2500.0, [], "2030-11-02T06:00", "2030-11-02T08:00", 120),
+                    unknown_price_parts=["baggage"])
+        combos = [
+            {"outbound": direct_out, "return": back, "total_try": 4500.0, "stay_hours": 100.0},
+            {"outbound": unpriced_side, "return": back, "total_try": 3500.0, "stay_hours": 100.0},
+            {"outbound": side, "return": back, "total_try": 5500.0, "stay_hours": 100.0},
+        ]
+        res = self._round_trip_scan(combos, options=[direct_out, unpriced_side, side])
+        self.assertEqual(res["roundtrip_price"], 3500.0)     # cheapest combination of any kind
+        self.assertEqual(res["best_side_price"], 5500.0)
+        self.assertTrue(res["triggered"])
+        self.assertEqual([a["multimodal_price"] for a in self.notifier.mm_alerts], [5500.0])
+        # Unknown extras of both sides are mentioned
+        self.assertEqual(self.notifier.mm_alerts[0]["note"], "Ek masraflar dahil değil (fiyat yok): transfer, bagaj")
+
+    def test_round_trip_without_a_side_combination_does_not_use_the_one_way_side_route(self):
+        # A one-way side route under the budget is not compared with the round-trip side budget.
+        side = _option_dict("side_route", 3000.0, [], "2030-10-27T10:00", "2030-10-27T13:00", 180)
+        out = _option_dict("direct", 4000.0, [], "2030-10-27T07:55", "2030-10-27T09:10", 75)
+        back = _option_dict("direct", 2500.0, [], "2030-11-02T06:00", "2030-11-02T08:00", 120)
+        # Direct + direct only, or no combination at all (e.g. no return found)
+        for combos in ([{"outbound": out, "return": back, "total_try": 6500.0, "stay_hours": 100.0}], []):
+            with self.subTest(combos=len(combos)):
+                res = self._round_trip_scan(combos, options=[out, side],
+                                            cheapest_side_route=side, best_side_route=side)
+                self.assertIsNone(res["best_side_price"])
+                self.assertFalse(res["triggered"])
+                self.assertEqual(self.notifier.mm_alerts, [])
+
+    def test_round_trip_direct_alert_is_unchanged(self):
+        out = _option_dict("direct", 4000.0, [], "2030-10-27T07:55", "2030-10-27T09:10", 75)
+        back = _option_dict("direct", 2500.0, [], "2030-11-02T06:00", "2030-11-02T08:00", 120)
+        res = self._round_trip_scan([{"outbound": out, "return": back, "total_try": 6500.0, "stay_hours": 100.0}],
+                                    options=[out], direct_budget_try=4500.0, cheapest_direct=out, best_direct=out)
+        self.assertEqual(res["best_direct_price"], 4000.0)
+        self.assertTrue(res["triggered"])
+        self.assertEqual([a["current_price"] for a in self.notifier.alerts], [4000.0])
+        self.assertEqual(self.notifier.mm_alerts, [])
 
     def test_one_way_plan_without_combos_keeps_the_side_route_alert(self):
         side = _option_dict("side_route", 6000.0, [_leg_dict("train", "RegioJet", "BTS", "PRG",
