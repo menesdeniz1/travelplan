@@ -71,7 +71,9 @@ class GroundSource(Protocol):
     for the whole day) on, sorted by departure. ``[]`` means the source answered and nothing runs; ``None``
     means no answer (a place cannot be resolved, malformed input, the service failed or is disabled). It never
     raises. Every source accepts the parameters below; the ones a source has no use for are ignored
-    (``from_coord``/``to_coord`` by RegioJet, FlixBus and Trenitalia; ``max_results=None`` means no cap).
+    (``from_coord``/``to_coord`` by RegioJet, FlixBus and Trenitalia). ``max_results=None`` means no cap
+    (RegioJet, FlixBus, Transitous, Google Maps), except in Trenitalia: its solutions endpoint is paged and
+    None there means its default cap (6), see ``TrenitaliaProvider.search``.
     A source may take more keyword arguments of its own (``max_transfers``, RegioJet's ``modes``, Google
     Maps' ``budget``).
 

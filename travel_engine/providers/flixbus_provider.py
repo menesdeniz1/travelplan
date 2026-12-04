@@ -349,7 +349,7 @@ class FlixBusProvider:
         to_place: str,
         date_str: str,
         earliest_dep_time: Optional[str] = None,
-        max_results: int = 6,
+        max_results: Optional[int] = 6,
         max_transfers: int = 1,
         *,
         from_coord: Optional[Tuple[float, float]] = None,
@@ -365,6 +365,8 @@ class FlixBusProvider:
         A place that stands for several FlixBus cities (see ``MAX_CITIES_PER_PLACE`` and ``_pick_cities``)
         is searched for every city pair and the trips are merged; identical trips are kept once, the cheapest.
         A failed pair is skipped when another pair succeeded; the failure stays in ``health_status``.
+
+        At most ``max_results`` connections are returned; ``None`` means no cap.
 
         ``from_coord``/``to_coord`` are accepted for the common ``GroundSource`` signature and not used.
         """
@@ -423,7 +425,7 @@ class FlixBusProvider:
         to_place: str,
         day,
         earliest: Optional[int],
-        max_results: int,
+        max_results: Optional[int],
         max_transfers: int,
     ) -> Optional[List[ScheduledSegment]]:
         origins = self._resolve_cities(from_place)
@@ -459,7 +461,9 @@ class FlixBusProvider:
         origin_name = str(from_place).strip()
         dest_name = str(to_place).strip()
         segments: List[ScheduledSegment] = []
-        for opt in picked[:max(0, max_results)]:
+        if max_results is not None:
+            picked = picked[:max(0, max_results)]
+        for opt in picked:
             segments.append(ScheduledSegment(
                 origin_station=origin_name,
                 dest_station=dest_name,

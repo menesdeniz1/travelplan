@@ -58,6 +58,8 @@ BLOCK_COOLDOWN_SECONDS = 15 * 60
 BLOCKED_STATUSES = frozenset({403, 429})
 LOCATION_LIMIT = 10
 SOLUTIONS_LIMIT = 10
+# Default (and max_results=None) result cap of search(); see search() for why None is not "no cap".
+DEFAULT_MAX_RESULTS = 6
 EUR_SYMBOLS = ("€", "EUR")
 
 # Monotonic clock and sleep, module level so tests can replace them.
@@ -371,7 +373,7 @@ class TrenitaliaProvider:
         to_place: str,
         date_str: str,
         earliest_dep_time: Optional[str] = None,
-        max_results: int = 6,
+        max_results: Optional[int] = DEFAULT_MAX_RESULTS,
         max_transfers: int = 1,
         *,
         from_coord: Optional[Tuple[float, float]] = None,
@@ -384,7 +386,14 @@ class TrenitaliaProvider:
         cooldown, unexpected response). Trains with more than ``max_transfers`` changes are skipped.
         ``earliest_dep_time`` ("HH:MM") drops earlier departures. ``from_coord``/``to_coord`` are accepted
         for the common ``GroundSource`` signature and not used.
+
+        ``max_results=None`` does NOT mean "no cap" here: the solutions endpoint is paged (one request reads
+        one page of ``max(SOLUTIONS_LIMIT, max_results)`` solutions from offset 0) and there is no safe
+        unbounded equivalent, so None is treated as the default ``DEFAULT_MAX_RESULTS`` (6), the same request
+        and cache entry as ``max_results=6``.
         """
+        if max_results is None:
+            max_results = DEFAULT_MAX_RESULTS
         try:
             datetime.strptime(str(date_str), "%Y-%m-%d")
             earliest = _minutes(earliest_dep_time) if earliest_dep_time else None

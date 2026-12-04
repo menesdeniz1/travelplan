@@ -437,12 +437,14 @@ def _segments(
     dest_name: str,
     day: date,
     earliest_mins: Optional[int],
-    max_results: int,
+    max_results: Optional[int],
 ) -> List[ScheduledSegment]:
     picked = sorted(
         (j for j in journeys if earliest_mins is None or j.dep_mins >= earliest_mins),
         key=lambda j: j.dep_mins,
     )
+    if max_results is not None:  # None: no cap
+        picked = picked[:max(0, max_results)]
     return [
         ScheduledSegment(
             origin_station=origin_name,
@@ -461,7 +463,7 @@ def _segments(
             origin_station_name=j.origin_station_name,
             dest_station_name=j.dest_station_name,
         )
-        for j in picked[:max(0, max_results)]
+        for j in picked
     ]
 
 
@@ -532,9 +534,10 @@ class TransitousProvider:
         earliest_dep_time: Optional[str] = None,
         from_coord: Optional[Tuple[float, float]] = None,
         to_coord: Optional[Tuple[float, float]] = None,
-        max_results: int = 6,
+        max_results: Optional[int] = 6,
         max_transfers: int = 2,
     ) -> Optional[List[ScheduledSegment]]:
+        """See the module docstring; ``max_results=None`` means no cap."""
         if not is_enabled():
             return None
         try:
@@ -609,7 +612,7 @@ class TransitousProvider:
         earliest: Optional[int],
         from_coord: Optional[Tuple[float, float]],
         to_coord: Optional[Tuple[float, float]],
-        max_results: int,
+        max_results: Optional[int],
         max_transfers: int,
     ) -> Optional[List[ScheduledSegment]]:
         a = self._resolve_place(origin, from_coord)
