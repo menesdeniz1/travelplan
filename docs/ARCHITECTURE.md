@@ -16,18 +16,18 @@ Bu belge, kodu ilk kez okuyan bir geliştiricinin sistemi anlaması için yazıl
  │   TravelPlanAPIHandler: Host/Origin kontrolü, doğrulama, JSON yanıt   │
  │   iş parçacığı: tarama (ilk 10 sn sonra, 6 saatte bir)               │
  │   iş parçacığı: Telegram long polling (TelegramCommandBot)           │
- └──┬──────────────┬───────────────┬────────────────┬───────────────────┘
-    │              │               │                │
-    ▼              ▼               ▼                ▼
- TripPlanner   MultiModalRouter  DaemonTracker   PriceTracker / PriceHistory / AlertNotifier
- (kurallı      (eski çok modlu   (takip tarama,  (watches, price_history, alerts)
-  arama)        yönlendirici)     uyarılar)            │
-    │              │               │                    ▼
-    ▼              │               │             ┌─────────────────────┐
- RouteEngine       │               │             │ storage.Store       │
- (zincir motoru)   │               │             │ travelplan.db (WAL) │
-    │              │               │             └─────────────────────┘
-    ├──────────────┴───────┬───────┘
+ └──┬─────────────────────────────┬────────────────┬───────────────────┘
+    │                             │                │
+    ▼                             ▼                ▼
+ TripPlanner ◄──────────────── DaemonTracker   PriceTracker / PriceHistory / AlertNotifier
+ (tek arama girişi: HTTP,      (takip tarama,  (watches, price_history, alerts)
+  /ara, /gezi, /tur, takip)     uyarılar)            │
+    │                                                ▼
+    ▼                                         ┌─────────────────────┐
+ RouteEngine (tek motor)                      │ storage.Store       │
+ (zincir araması)                             │ travelplan.db (WAL) │
+    │                                         └─────────────────────┘
+    ├──────────────────────┐
     ▼                      ▼
  GoogleFlightsProvider   RailBusProvider.find_ground
  (Playwright, L1/L2      ├─ LiveRailProvider (RegioJet, belgesiz JSON API)
@@ -43,6 +43,7 @@ Bu belge, kodu ilk kez okuyan bir geliştiricinin sistemi anlaması için yazıl
  (SQLite WAL, L2 uçuş)   ground_cache.db (SQLite WAL, gün boyu önbellek)
 
 SearchLog (search_log.db) ◄── GF araması ve TripPlanner (advisor)
+DaemonTracker klasik takipte doğrudan uçuşu ayrıca GoogleFlightsProvider.search_flights ile arar.
 fx.get_eur_try_rate (Frankfurter → open.er-api.com → sabit)
 ```
 
@@ -55,15 +56,15 @@ Tek bir süreç çalışır: sunucu. Telegram, tarama ve HTTP istekleri aynı s�
 | Modül | Sorumluluk |
 | :--- | :--- |
 | `server_v2.py` | HTTP uçları, parametre doğrulama (`_normalize_trip_query` ve yardımcıları), bileşenlerin oluşturulması, tarama iş parçacığı, Telegram başlatma. |
-| `travel_engine/trip_planner.py` | Kurallı arama girişi (`plan_trip`). Rota motorunu çağırır, seçenekleri ortak biçime çevirir, esnek tarih, gidiş-dönüş ve al/bekle önerisini ekler. Eski (legacy) arama yolunu da içerir; sunucu her zaman rota motorunu kullanır. |
+| `travel_engine/trip_planner.py` | Tek arama girişi (`plan_trip`): HTTP `/api/trip-search`, Telegram `/ara`, `/gezi`, `/tur` ve takip taraması (kurallı takip ve klasik takibin çok modlu kısmı) bunu kullanır. Rota motorunu çağırır, seçenekleri ortak biçime çevirir, esnek tarih, gidiş-dönüş ve al/bekle önerisini ekler. `route_engine` zorunludur (anahtar sözcükle verilir); verilmezse `ValueError`. |
 | `travel_engine/route_engine.py` | Zincir araması: aday havalimanları, arama bütçesi, DFS, maliyet ve risk, puanlama, rozetler. |
 | `travel_engine/airports.py` | Havalimanı veritabanı (`airports.csv`, 707 satır, 53 ülke) ve şehir merkezleri (`city_centres.csv`, 426 satır; 10 büyük şehir referansa karşı test edilir, diğerleri doğrulanmadı). Çözümleme, mesafe, şehir ⇄ havalimanı grupları. Tek yer adı sözlüğü `CITY_NAMES` (kanonik İngilizce şehir adı → Türkçe ad ve diğer yazımlar) ve genel API'si `canonical_city`, `city_spellings`, `turkish_name`, `provider_name`; ülke adları `_COUNTRY_NAMES` (`country_names`). Şehir yazımı bilen her modül (`geo_clusters`, `tour_explore`, Google Flights `CITY_MAP`, RegioJet `TURKISH_ALIASES`, FlixBus, Trenitalia, obilet) bunu buradan türetir; sağlayıcıda yalnızca "kanonik ad → sağlayıcının beklediği ad" istisnaları kalır. `_AIRPORT_MUNICIPALITY` bir yerin havalimanının `airports.csv` belediye adını tutar (Frankfurt → "Frankfurt am Main"). |
-| `travel_engine/geo_clusters.py` | 8 şehir kümesi (Prag, Viyana, Bratislava, Budapeşte, Münih, Berlin, Selanik, Atina) için havalimanı ve tren kümesi verisi ve koordinatlar. Çok modlu yönlendirici ve kara yolu katmanı kullanır. `CITY_ALIASES` ve `COUNTRY_NAMES` `airports` sözlüğünden türetilir. |
+| `travel_engine/geo_clusters.py` | 8 şehir kümesi (Prag, Viyana, Bratislava, Budapeşte, Münih, Berlin, Selanik, Atina) için havalimanı ve tren kümesi verisi ve koordinatlar. Kara yolu katmanı (`RailBusProvider`) ve `GET /api/clusters` kullanır. `CITY_ALIASES` ve `COUNTRY_NAMES` `airports` sözlüğünden türetilir. |
 | `travel_engine/costs.py` | Bagaj, transfer, otel tahmini; yolculuk maliyet dökümü; bağlantı ve yolculuk riski. |
 | `travel_engine/roundtrip.py` | Gidiş ve dönüş seçeneklerinden kombinasyon üretimi (en fazla 30 × 30 aday). |
 | `travel_engine/flexdates.py` | Tarih genişletme (±gün) ve tarih başına en ucuz seçenek. |
 | `travel_engine/advisor.py` | Geçmiş gözlemlerden al / bekle / belirsiz önerisi. |
-| `travel_engine/multimodal_router.py` | Çok modlu yönlendirici (uçuş + havalimanı transferi + tren/otobüs). Telegram `/ara`, takip tarayıcısı (`daemon_tracker`) ve planlayıcının eski yolu bunu kullanır. Arayüzün Çok Modlu paneli `/api/trip-search` kullanır. |
+| `travel_engine/journey_common.py` | Motordan bağımsız küçük yardımcılar: Google uçuş kartı saatlerini okuma (`extract_flight_times`, `extract_flight_day_offset`), gece penceresi (`_night_overlap_mins`, 00:00–06:00, en az 180 dk) ve sıralama cezası, varsayılan zaman değeri (150 ₺/saat), tren/otobüs operatörünün satış sitesi (`get_operator_booking_url`). Rota motoru ve planlayıcı kullanır. |
 | `travel_engine/providers/base.py` | Sağlayıcı arayüzleri (`typing.Protocol`, `runtime_checkable`): `FlightProvider` (`search_flights`, `health_status`), `GroundSource` (tek kara kaynağı: `name`, `can_resolve`, `search`, `health_status`), `GroundProvider` (motorun kara yüzü: `find_ground`, `ground_distance_km`), obilet eklentileri için `FareHintSource` (`from_prices`) ve `RouteScheduleSource` (`departures`). Taban sınıf yoktur; üyeleri taşıyan her nesne uyar. `RouteEngine`, `TripPlanner`, `DaemonTracker` ve `TelegramCommandBot` kurucularındaki sağlayıcı parametreleri bu tiplerle işaretlidir. Ayrıntı §5. |
 | `travel_engine/providers/google_flights_provider.py` | Google Flights kazıma, tarayıcı yönetimi, önbellek, sağlık, arama kaydı. |
 | `travel_engine/providers/live_rail_provider.py` | RegioJet canlı tren verisi (sefer, fiyat, istasyon çözümleme). |
@@ -91,7 +92,7 @@ Tek bir süreç çalışır: sunucu. Telegram, tarama ve HTTP istekleri aynı s�
 ## 3. İstek akışı: `GET /api/trip-search`
 
 ```
-Tarayıcı / Telegram (/gezi)
+Tarayıcı / Telegram (/gezi, /ara) / takip taraması
   │
   │ GET /api/trip-search?origin=Atina&destination=Prag&depart_dates=2026-10-28&arrive_by=2026-10-28T12:00 ...
   ▼
@@ -356,13 +357,13 @@ Konum: `TRAVELPLAN_DB` veya eski JSON yolunun bulunduğu klasördeki `travelplan
 ## 9. Takip, tarama ve uyarılar
 
 ### 9.1 Takip türleri
-- **Klasik takip** (`trip_query` yok): `target_budget_try` ve `include_multimodal`. Doğrudan uçuş ve çok modlu fırsatlar taranır.
+- **Klasik takip** (`trip_query` yok): `target_budget_try` ve `include_multimodal`. Doğrudan uçuş sağlayıcıdan (`search_flights`) taranır. `include_multimodal` açıksa çok modlu fırsat `TripPlanner.plan_trip` (rota motoru) ile yalnızca gidiş tarihi için aranır; çok modlu fiyat, kurallı takipteki yan yol fiyatıyla aynı alandır (en ucuz yan yol; bilet fiyatı bilinmeyen seçenek fiyatsız sayılır). Planlayıcı verilmemişse çok modlu kısım atlanır.
 - **Kurallı takip** (`trip_query` var): `TRIP_QUERY_KEYS` içindeki anahtarlar `TripPlanner.plan_trip`'e iletilir. Doğrudan bütçesi (`direct_budget_try`) ve yan yol bütçesi (`target_budget_try`) ayrıdır. `return_dates` varsa yan yol bütçesi gidiş + dönüş toplamına göre karşılaştırılır.
 
 ### 9.2 Tarama
 - `DaemonTracker.scan_watch`: planı alır, en ucuz doğrudan ve yan yol seçeneklerini bulur. Fiyat okumasını takip geçmişine ekler.
 - **Uyarı kuralı (kurallı takip):** doğrudan fiyat ≤ doğrudan bütçe veya yan yol fiyatı ≤ yan yol bütçesi **ve** o kategorinin fiyatı son bildirilen fiyattan düşük ise bildirim gönderilir (`_should_alert`).
-- **Uyarı kuralı (klasik takip):** hedef bütçe altı veya çok modlu tasarruf > 1.000 ₺ ve çok modlu fiyat mevcut fiyattan düşükse.
+- **Uyarı kuralı (klasik takip):** doğrudan fiyat ≤ hedef bütçe ise uçuş uyarısı. Çok modlu: fiyat ≤ hedef bütçe veya (tasarruf = doğrudan fiyat − çok modlu fiyat > 1.000 ₺ ve çok modlu fiyat doğrudan fiyattan düşük). Koşul dışına çıkan fiyat son çok modlu uyarıyı sıfırlar (re-arm); Telegram gönderimi başarısızsa sonraki tarama yeniden dener (`_AlertClaim`).
 - Uyarılar `notifier` üzerinden hem `alerts` tablosuna hem (yapılandırılmışsa) Telegram'a gider.
 - `scan_all_watches`: yalnızca aktif takipleri tarar; taramalar arasında 1 sn bekler. Önce `tracker.load(prune=True)` ile başka süreçte silinen takipleri düşürür.
 
@@ -392,7 +393,7 @@ Kur kaynağı zinciri (`fx.get_eur_try_rate`): `TRAVELPLAN_EUR_TRY` → canlı (
 - Uzun yoklama (`getUpdates`, 25 sn). Hata olursa üssel bekleme ile yeniden dener (`run_forever`).
 - Yalnızca `telegram_chat_id` ile eşleşen sohbetin mesajları işlenir; diğerleri sessizce yok sayılır. 10 dk'dan eski mesajlar yok sayılır.
 - Komutlar:
-  - `/ara`: doğrudan uçuşlar (`google_flights_provider.search_flights`) ve çok modlu yönlendirici (`multimodal_router.search_multimodal`).
+  - `/ara`: rota motoru (`trip_planner.plan_trip`, `/gezi`'nin varsayılanlarıyla, tek tarih; isteğe bağlı `schengen` sözcüğü iletilir). Yanıt iki bölümlüdür: en ucuz direkt seçenek (havayolu, uçuş saati ve süresi, gerçek toplam, varsa Google Flights bağlantısı) ve yan rota önerileri (direkt olmayan seçenekler, en fazla 3, `/gezi` blok biçimi). Arama hata verirse genel hata mesajı gider.
   - `/gezi`: rota motoru (`trip_planner.plan_trip`); `durak`, `bütçe`, `esnek`, `dönüş`, `bagajsız/valiz`, `üzerinden` ve `en geç` seçenekleri ayrıştırılır.
   - `/takip`: son `/ara` veya `/gezi` sorgusunu kullanarak kurallı takip oluşturur (`_last_queries` bellekte; yeniden başlatmada kaybolur).
   - `/tur`: tur keşfi (`tour_explore.explore_tour`).
@@ -404,14 +405,13 @@ Kur kaynağı zinciri (`fx.get_eur_try_rate`): `TRAVELPLAN_EUR_TRY` → canlı (
 
 ## 12. Eski yollar (legacy)
 
-Bu yollar hâlâ çalışır ve testleri vardır; yeni geliştirme için kullanılmamalıdır.
+Bu yollar hâlâ çalışır ve testleri vardır; yeni geliştirme için kullanılmamalıdır. Eski çok modlu yönlendirici ve planlayıcının eski (legacy) yolu Faz 1'de kaldırıldı; `/ara` ve klasik takip artık rota motorunu kullanır.
 
 | Yol | Ne kullanır | Durum |
 | :--- | :--- | :--- |
-| `/ara` (Telegram) | `multimodal_router` + doğrudan uçuşlar | Aktif. |
 | `GET /api/price-matrix` | `price_history` + Google takvim fiyatları | Arayüz kullanmaz; `live-flights` içindeki matris aynı mantığı kullanır. |
-| `TripPlanner._plan_legacy` | `multimodal_router` | Yalnızca `route_engine` verilmediğinde; sunucu her zaman verir. |
 | `RailBusProvider.find_ground_next` | — | Üretim kodunda çağrılmaz; gün kayması rota motorunda `take_ground` içinde yapılır. |
+| `RailBusProvider.get_hub_connections`, `RailBusProvider.get_schedules`, `LiveRailProvider.get_schedules` (ve `replay.py` sarmalayıcıları); `GeoClusterRegistry.resolve_via`, `get_transfer_buffer_mins`, `get_coordinates` | `geo_clusters` | Üretim kodunda çağrılmaz; yalnızca kaldırılan eski yönlendirici ve planlayıcının eski yolu kullanıyordu. Testleri var. |
 | `GET /api/clusters` | `geo_clusters` | Yalnızca JSON bilgi ucu; arayüz kullanmaz. |
 
 ---
@@ -445,7 +445,7 @@ Bu yollar hâlâ çalışır ve testleri vardır; yeni geliştirme için kullan�
 
 1. **Havalimanı:** `travel_engine/data/airports.csv` (OurAirports biçimi; `iata,name,city,country,lat,lon,size`). Şehir merkezi gerekiyorsa `city_centres.csv`.
    **Şehir adı ve yazımları:** yalnızca `airports.py` içindeki `CITY_NAMES` sözlüğüne kanonik İngilizce adla bir satır ekleyin (`"Vienna": _n("Viyana", "Wien")`: önce Türkçe ad, sonra diğer yazımlar). Havalimanının `airports.csv` belediye adı şehir adından farklıysa `_AIRPORT_MUNICIPALITY`'ye ekleyin (anahtar kanonik ad ya da tek bir yazım). Bir yazım tek bir şehre ait olmalı (`tests/test_place_names_unified.py` denetler). Sağlayıcı şehri kanonik addan farklı bir adla tanıyorsa yalnızca o sağlayıcının istisna tablosuna ekleyin: RegioJet `_REGIOJET_NAMES` (hizmet verdiği şehirler `_REGIOJET_CITIES`), FlixBus `_FLIXBUS_NAMES`, Trenitalia `_TRENITALIA_NAMES`, obilet `_INTERNATIONAL_SLUGS`, Google yedeği `_GOOGLE_PLACES`. Türkçe ya da yerel yazımı sağlayıcıya tekrar yazmayın.
-2. **Şehir kümesi (eski yönlendirici için):** `GeoClusterRegistry._bootstrap_clusters` ve `CITY_COORDINATES`.
+2. **Şehir kümesi (`GET /api/clusters` ve kara yolu katmanının küme verisi için):** `GeoClusterRegistry._bootstrap_clusters` ve `CITY_COORDINATES`. Rota motoru kümeleri kullanmaz.
 3. **Canlı RegioJet koridoru:** `live_rail_provider.py` içinde `REGIOJET_STATION_IDS` (istasyon ID'leri) ve gerekirse `LIVE_CORRIDORS`. Yeni çiftler için `search()` çoğu zaman zaten çalışır; ID'leri RegioJet konum listesinden alın.
 4. **Statik tablo:** `rail_bus_provider.py` içinde `_corridors` sözlüğüne `(ilk kalkış, aralık, süre, fiyat, operatör, mod)` ekleyin. Bu veri tahmini sayılır.
 5. **FlixBus'ı kapatmak veya değiştirmek:** `server_v2.py` içindeki `RailBusProvider(...)` çağrısından `bus_provider=` argümanını çıkarın ya da başka bir sağlayıcı verin. Testler (`test_ground_sources.py`) bu düzeni kapsar.

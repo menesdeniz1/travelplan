@@ -71,7 +71,7 @@ class SecurityTestBase(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         patches = [
-            mock.patch.object(server_v2.multimodal_router, "flight_provider", NoNetworkFlightProvider()),
+            mock.patch.object(server_v2.route_engine, "flight_provider", NoNetworkFlightProvider()),
             mock.patch.object(server_v2, "tracker", PriceTracker(storage_path=os.path.join(tmp_dir.name, "watches.json"))),
             mock.patch.object(server_v2.daemon_tracker, "scan_watch", lambda watch: None),
         ]

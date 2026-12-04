@@ -257,7 +257,7 @@ class TripPlannerPricedDirectTests(unittest.TestCase):
             "candidates": {},
             "budget_exhausted": False,
         }
-        planner = TripPlanner(flight_provider=FakeProvider(), router=MagicMock(), route_engine=fake_engine)
+        planner = TripPlanner(flight_provider=FakeProvider(), route_engine=fake_engine)
         plan = planner.plan_trip("ATH", "PRG", ["2026-10-27"])
         self.assertIn("cheapest_direct_priced", plan)
         self.assertIsNotNone(plan["cheapest_direct_priced"])

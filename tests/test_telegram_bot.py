@@ -50,16 +50,6 @@ class _StubProvider:
         return list(self.flights)
 
 
-class _StubRouter:
-    def __init__(self, result=None):
-        self.result = result if result is not None else {"multimodal_routes": []}
-        self.calls = []
-
-    def search_multimodal(self, origin, destination, date, **kwargs):
-        self.calls.append({"origin": origin, "destination": destination, "date": date, **kwargs})
-        return self.result
-
-
 def _direct(airline="Wizz Air", price=2500.0):
     return {
         "airline": airline,
@@ -69,28 +59,6 @@ def _direct(airline="Wizz Air", price=2500.0):
         "total_price_try": price,
         "google_flights_url": "https://www.google.com/travel/flights?q=x",
     }
-
-
-def _journey(price=3000.0, **extra):
-    base = {
-        "route_id": "MM-1",
-        "total_price_try": price,
-        "savings_try": 500.0,
-        "total_duration_mins": 375,
-        "segments": [
-            {"type": "flight", "operator": "Wizz Air", "from": "ATH", "to": "BTS",
-             "departure_time": "23:50", "arrival_time": "01:05", "price_try": 1000.0,
-             "is_estimated": False},
-            {"type": "transfer", "operator": "Airport Ground Transit", "from": "BTS Airport Terminal",
-             "to": "Bratislava", "departure_time": "01:05", "arrival_time": "06:00",
-             "price_try": 0.0, "is_estimated": True},
-            {"type": "train", "operator": "RegioJet", "from": "Bratislava", "to": "Praha",
-             "departure_time": "06:00", "arrival_time": "10:20", "price_try": 500.0,
-             "is_estimated": False},
-        ],
-    }
-    base.update(extra)
-    return base
 
 
 def _update(text, chat_id=int(OWNER), update_id=1):
@@ -176,80 +144,132 @@ class ParseSearchCommandTests(unittest.TestCase):
 
 
 class FormatResultsTests(unittest.TestCase):
+    """/ara answer from a TripPlanner.plan_trip result: cheapest direct, then side routes."""
+
+    def result(self, options, direct=None, **extra):
+        out = {"options": options, "cheapest_direct": direct}
+        out.update(extra)
+        return out
+
     def test_no_direct_and_no_routes(self):
-        text = format_results("Atina", "Prag", "2026-10-28", [], {"multimodal_routes": []})
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([]))
         self.assertIn("Direkt uçuş bulunamadı", text)
         self.assertIn("Yan rota bulunamadı", text)
         self.assertIn("28.10.2026", text)
+        self.assertIn("Her segment ayrı bilet olarak alınır", text)
 
-    def test_cheapest_direct_and_chain(self):
-        text = format_results(
-            "Atina", "Prag", "2026-10-28",
-            [_direct(price=3000), _direct("Ryanair", 2100)],
-            {"multimodal_routes": [_journey(price=3000.0, true_total_try=1800.0)]},
-        )
-        self.assertIn("Ryanair", text)
-        self.assertIn("2,100 ₺", text)
+    def test_cheapest_direct_and_side_route(self):
+        direct = _direct_option(2100.0)
+        text = format_results("Atina", "Prag", "2026-10-28",
+                              self.result([_side_option(), direct], direct))
+        self.assertIn("✈️ <b>En ucuz direkt:</b> Ryanair · 07:00–09:20 · <b>2,100 ₺</b>", text)
+        self.assertIn("⏱ 2 sa 20 dk", text)
+        self.assertIn("🚆 <b>Yan rota önerileri</b>", text)
         self.assertIn("✈️ Wizz Air ATH→BTS 23:50–01:05", text)
         self.assertIn("🚆 Bratislava→Praha 06:00–10:20", text)
-        self.assertIn("1,800 ₺", text)  # true_total_try preferred over total_price_try
-        self.assertNotIn("3,000 ₺", text)
+        self.assertIn("1,800 ₺", text)
         self.assertIn("<code>+300 ₺</code> tasarruf", text)  # 2100 direct - 1800 total
-        self.assertIn("6 sa 15 dk", text)
+        self.assertIn("10 sa 30 dk", text)
 
-    def test_no_savings_line_when_journey_costs_more(self):
-        text = format_results(
-            "Atina", "Prag", "2026-10-28", [_direct(price=2100)],
-            {"multimodal_routes": [_journey(price=3000.0)]},
-        )
-        self.assertIn("3,000 ₺", text)
+    def test_direct_option_is_not_listed_as_a_side_route(self):
+        direct = _direct_option(2100.0)
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([direct, _side_option()], direct))
+        self.assertIn("<b>1.</b>", text)
+        self.assertNotIn("<b>2.</b>", text)
+
+    def test_priced_cheapest_direct_is_preferred(self):
+        incomplete = _direct_option(1500.0)
+        incomplete.update(price_complete=False, unknown_price_legs=1)
+        priced = _direct_option(2100.0)
+        text = format_results("Atina", "Prag", "2026-10-28",
+                              self.result([], incomplete, cheapest_direct_priced=priced))
+        self.assertIn("<b>2,100 ₺</b>", text)
+        self.assertNotIn("1,500", text)
+
+    def test_incomplete_direct_price_is_a_lower_bound_and_claims_no_saving(self):
+        direct = _direct_option(1000.0)
+        direct["price_complete"] = False
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([_side_option()], direct))
+        self.assertIn("<b>≥ 1,000 ₺</b>", text)
+        self.assertNotIn("tasarruf", text)
+
+    def test_google_flights_link_and_connection_mark(self):
+        direct = _direct_option(2100.0)
+        direct["legs"][0].update(booking_url="https://www.google.com/travel/flights?q=x&y=1",
+                                 layovers=["VIE"])
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([], direct))
+        self.assertIn("Ryanair (aktarmalı)", text)
+        self.assertIn('🔗 <a href="https://www.google.com/travel/flights?q=x&amp;y=1">Google Flights</a>', text)
+
+    def test_non_https_link_is_not_shown(self):
+        direct = _direct_option(2100.0)
+        direct["legs"][0]["booking_url"] = "javascript:alert(1)"
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([], direct))
+        self.assertNotIn("<a href", text)
+
+    def test_next_day_direct_arrival_is_marked(self):
+        direct = _direct_option(2100.0)
+        direct["legs"][0].update(depart_at="2026-10-28T23:10", arrive_at="2026-10-29T01:35")
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([], direct))
+        self.assertIn("23:10–01:35+1", text)
+        self.assertIn("⏱ 2 sa 25 dk", text)
+
+    def test_direct_times_are_the_flight_not_the_airport_transfers(self):
+        direct = _direct_option(2100.0)
+        direct.update(depart_at="2026-10-28T05:30", arrive_at="2026-10-28T10:40", duration_mins=310)
+        direct["legs"] = [
+            _leg("transfer", "otobüs", "Atina", "ATH", "2026-10-28T05:30", "2026-10-28T06:00"),
+            dict(_leg("flight", "Ryanair", "ATH", "PRG", "2026-10-28T07:00", "2026-10-28T09:20"),
+                 depart_utc="2026-10-28T05:00Z", arrive_utc="2026-10-28T08:20Z"),
+            _leg("transfer", "otobüs", "PRG", "Prag", "2026-10-28T09:20", "2026-10-28T10:40"),
+        ]
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([], direct))
+        self.assertIn("Ryanair · 07:00–09:20 ·", text)
+        self.assertIn("⏱ 3 sa 20 dk", text)   # UTC instants: the zone change is counted
+        self.assertNotIn("05:30", text)
+
+    def test_no_savings_line_when_side_route_costs_more(self):
+        direct = _direct_option(1500.0)
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([_side_option()], direct))
+        self.assertIn("1,800 ₺", text)
         self.assertNotIn("tasarruf", text)
 
     def test_flags(self):
-        journey = _journey(night_wait=True, night_wait_mins=420, arrival_day_offset=1)
-        journey["segments"][2]["is_estimated"] = True  # ground timetable is estimated
-        text = format_results("Atina", "Prag", "2026-10-28", [], {"multimodal_routes": [journey]})
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([_side_option()]))
         self.assertIn("🌙 gece beklemesi", text)
         self.assertIn("+1 gün", text)
-        self.assertIn("⚠️ tren saatleri tahmini", text)
-
-    def test_estimated_flag_absent_for_live_trains(self):
-        journey = _journey()
-        journey["segments"][2]["is_estimated"] = False
-        text = format_results("Atina", "Prag", "2026-10-28", [], {"multimodal_routes": [journey]})
-        self.assertNotIn("tren saatleri tahmini", text)
-
-    def test_mm_failure_still_shows_direct(self):
-        text = format_results("Atina", "Prag", "2026-10-28", [_direct()], None)
-        self.assertIn("Wizz Air", text)
-        self.assertIn("Yan rota araması tamamlanamadı", text)
+        self.assertIn("⚠️ ayrı bilet", text)
+        self.assertIn("⚠️ tahmini", text)
 
     def test_airline_names_are_escaped(self):
-        text = format_results("Atina", "Prag", "2026-10-28", [_direct("<b>Evil</b> & Co")], None)
+        direct = _direct_option()
+        direct["legs"][0]["operator"] = "<b>Evil</b> & Co"
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([], direct))
         self.assertIn("&lt;b&gt;Evil&lt;/b&gt; &amp; Co", text)
         self.assertNotIn("<b>Evil</b>", text)
 
     def test_route_fields_are_escaped(self):
-        journey = _journey()
-        journey["segments"][0]["operator"] = "<i>x</i>"
-        text = format_results("Atina", "Prag", "2026-10-28", [], {"multimodal_routes": [journey]})
+        side = _side_option()
+        side["legs"][0]["operator"] = "<i>x</i>"
+        text = format_results("Atina", "Prag", "2026-10-28", self.result([side]))
         self.assertIn("&lt;i&gt;x&lt;/i&gt;", text)
+        self.assertNotIn("<i>x</i>", text)
 
     def test_limit_and_length_cap_with_50_routes(self):
         long_name = "Z" * 300
-        routes = [_journey(price=1000 + i, segments=[
-            {"type": "flight", "operator": long_name, "from": "ATH", "to": "BTS",
-             "departure_time": "23:50", "arrival_time": "01:05"},
-            {"type": "train", "operator": long_name, "from": long_name, "to": long_name,
-             "departure_time": "06:00", "arrival_time": "10:20"},
-        ]) for i in range(50)]
-        text = format_results("Atina", "Prag", "2026-10-28", [], {"multimodal_routes": routes}, limit=50)
+        routes = []
+        for i in range(50):
+            side = _side_option(true_total_try=1000.0 + i)
+            for leg in side["legs"]:
+                leg.update(operator=long_name, to=long_name)
+            routes.append(side)
+        text = format_results("Atina", "Prag", "2026-10-28", self.result(routes), limit=50)
         self.assertLess(len(text), 4000)
         self.assertIn("rota daha", text)
 
     def test_default_limit_is_three(self):
-        routes = [_journey(price=1000 + i) for i in range(10)]
-        text = format_results("Atina", "Prag", "2026-10-28", [], {"multimodal_routes": routes})
+        routes = [_side_option(true_total_try=1000.0 + i) for i in range(10)]
+        text = format_results("Atina", "Prag", "2026-10-28", self.result(routes))
         self.assertIn("<b>3.</b>", text)
         self.assertNotIn("<b>4.</b>", text)
         self.assertIn("7 rota daha", text)
@@ -259,20 +279,19 @@ class HandleUpdateTests(unittest.TestCase):
     def setUp(self):
         self.notifier = _StubNotifier()
         self.provider = _StubProvider(flights=[_direct()])
-        self.router = _StubRouter({"multimodal_routes": [_journey()]})
-        self.bot = TelegramCommandBot(self.notifier, self.provider, self.router)
+        self.planner = _FakePlanner()
+        self.bot = TelegramCommandBot(self.notifier, self.provider, trip_planner=self.planner)
 
     def test_foreign_chat_is_ignored_silently(self):
         self.bot.handle_update(_update("/ara Atina Prag 2030-11-03", chat_id=999))
-        self.assertEqual(self.provider.calls, [])
-        self.assertEqual(self.router.calls, [])
+        self.assertEqual(self.planner.calls, [])
         self.assertEqual(self.notifier.sent, [])
 
     def test_stale_message_from_before_restart_is_ignored(self):
         update = _update("/ara Atina Prag 2030-11-03")
         update["message"]["date"] = int(time.time()) - 3600
         self.bot.handle_update(update)
-        self.assertEqual(self.provider.calls, [])
+        self.assertEqual(self.planner.calls, [])
         self.assertEqual(self.notifier.sent, [])
 
     def test_recent_message_is_processed(self):
@@ -285,34 +304,40 @@ class HandleUpdateTests(unittest.TestCase):
         self.bot.handle_update(_update("/start", chat_id=OWNER))
         self.assertEqual(len(self.notifier.sent), 1)
 
-    def test_owner_search_runs_and_sends_progress_then_result(self):
+    def test_owner_search_runs_the_planner_and_sends_progress_then_result(self):
         self.bot.handle_update(_update("/ara Atina Prag 2030-11-03"))
 
-        self.assertEqual(self.provider.calls, [{
+        # /gezi's defaults on the single date; the flight provider is not called directly
+        self.assertEqual(self.planner.calls, [{
             "origin": "Atina",
             "destination": "Prag",
-            "departure_date": "2030-11-03",
-            "trip_type": "oneway",
+            "depart_dates": ["2030-11-03"],
+            "arrive_by": None,
+            "via": None,
+            "include_side_routes": True,
         }])
-        self.assertEqual(len(self.router.calls), 1)
-        self.assertEqual(self.router.calls[0]["prefetched_direct_flights"], [_direct()])
+        self.assertEqual(self.provider.calls, [])
         self.assertEqual(len(self.notifier.sent), 2)
-        self.assertIn("Aranıyor", self.notifier.sent[0])
-        self.assertIn("Wizz Air", self.notifier.sent[1])
+        self.assertIn("🔎 Aranıyor: Atina ➔ Prag (03.11.2030)", self.notifier.sent[0])
+        self.assertIn("En ucuz direkt:</b> Ryanair", self.notifier.sent[1])
+        self.assertIn("Yan rota önerileri", self.notifier.sent[1])
         self.assertFalse(self.bot.is_busy)
 
-    def test_provider_error_replies_with_turkish_error(self):
-        self.bot.flight_provider = _StubProvider(error=RuntimeError("boom"))
+    def test_schengen_token_is_forwarded_to_the_planner(self):
+        self.bot.handle_update(_update("/ara Atina Prag 2030-11-03 schengen"))
+        self.assertIs(self.planner.calls[-1]["schengen_single_entry"], True)
+
+    def test_planner_error_replies_with_turkish_error(self):
+        self.bot.trip_planner = MagicMock()
+        self.bot.trip_planner.plan_trip.side_effect = RuntimeError("boom")
         self.bot.handle_update(_update("/ara Atina Prag 2030-11-03"))
-        self.assertIn("hata", self.notifier.sent[-1])
+        self.assertEqual(self.notifier.sent[-1], "⚠️ Komut işlenirken bir hata oluştu. Lütfen tekrar deneyin.")
         self.assertFalse(self.bot.is_busy)
 
-    def test_router_error_still_sends_direct_results(self):
-        self.bot.router = MagicMock()
-        self.bot.router.search_multimodal.side_effect = RuntimeError("router down")
-        self.bot.handle_update(_update("/ara Atina Prag 2030-11-03"))
-        self.assertIn("Wizz Air", self.notifier.sent[-1])
-        self.assertIn("Yan rota araması tamamlanamadı", self.notifier.sent[-1])
+    def test_without_planner_replies_unavailable(self):
+        bot = TelegramCommandBot(self.notifier, self.provider)
+        bot.handle_update(_update("/ara Atina Prag 2030-11-03"))
+        self.assertEqual(self.notifier.sent, ["Gezi planlayıcısı kullanılamıyor."])
 
     def test_busy_flag_rejects_concurrent_search(self):
         self.assertTrue(self.bot._search_lock.acquire(blocking=False))
@@ -320,18 +345,18 @@ class HandleUpdateTests(unittest.TestCase):
             self.bot.handle_update(_update("/ara Atina Prag 2030-11-03"))
         finally:
             self.bot._search_lock.release()
-        self.assertEqual(self.provider.calls, [])
+        self.assertEqual(self.planner.calls, [])
         self.assertEqual(self.notifier.sent, ["Önceki arama sürüyor, lütfen bekleyin."])
 
     def test_busy_flag_released_after_search(self):
         self.bot.handle_update(_update("/ara Atina Prag 2030-11-03"))
         self.bot.handle_update(_update("/ara Atina Prag 2030-11-04"))
-        self.assertEqual(len(self.provider.calls), 2)
+        self.assertEqual(len(self.planner.calls), 2)
 
     def test_unparsable_slash_command_gets_hint(self):
         self.bot.handle_update(_update("/ara Atina"))
         self.assertIn("anlaşılamadı", self.notifier.sent[0])
-        self.assertEqual(self.provider.calls, [])
+        self.assertEqual(self.planner.calls, [])
 
     def test_plain_text_is_ignored(self):
         self.bot.handle_update(_update("merhaba"))
@@ -360,7 +385,7 @@ class PollingTests(unittest.TestCase):
 
     def setUp(self):
         self.notifier = _StubNotifier()
-        self.bot = TelegramCommandBot(self.notifier, _StubProvider(), _StubRouter(), poll_timeout=25)
+        self.bot = TelegramCommandBot(self.notifier, _StubProvider(), poll_timeout=25)
 
     def test_get_updates_request_parameters(self):
         response = MagicMock()
@@ -710,9 +735,8 @@ class TripCommandBotTests(unittest.TestCase):
         self.planner = _FakePlanner()
         self.notifier = _StubNotifier()
         self.provider = _StubProvider(flights=[_direct()])
-        self.router = _StubRouter()
         self.bot = TelegramCommandBot(
-            self.notifier, self.provider, self.router,
+            self.notifier, self.provider,
             tracker=self.tracker, trip_planner=self.planner,
         )
 
@@ -941,19 +965,21 @@ class TripCommandBotTests(unittest.TestCase):
                 self.assertIn(command, reply)
 
     def test_commands_without_tracker_reply_unavailable(self):
-        bot = TelegramCommandBot(self.notifier, self.provider, self.router)
+        bot = TelegramCommandBot(self.notifier, self.provider)
         bot.handle_update(_update("/liste"))
         bot.handle_update(_update("/takip 9500"))
         self.assertEqual(self.notifier.sent.count("Takip servisi kullanılamıyor."), 2)
 
     def test_durum_works_without_tracker(self):
-        bot = TelegramCommandBot(self.notifier, self.provider, self.router)
+        bot = TelegramCommandBot(self.notifier, self.provider)
         bot.handle_update(_update("/durum"))
         self.assertIn("Takip servisi yok", self.notifier.sent[-1])
 
     def test_existing_ara_still_works_with_new_wiring(self):
         self.send("/ara Atina Prag 2030-11-03")
-        self.assertEqual(len(self.provider.calls), 1)
+        self.assertEqual(len(self.planner.calls), 1)
+        self.assertEqual(self.planner.calls[0]["depart_dates"], ["2030-11-03"])
+        self.assertEqual(self.provider.calls, [])
         self.assertEqual(self.tracker.watches, {})
 
 
@@ -1193,7 +1219,7 @@ class RouteOptionCommandTests(unittest.TestCase):
         self.planner = _FakePlanner()
         self.notifier = _StubNotifier()
         self.bot = TelegramCommandBot(
-            self.notifier, _StubProvider(flights=[_direct()]), _StubRouter(),
+            self.notifier, _StubProvider(flights=[_direct()]),
             tracker=self.tracker, trip_planner=self.planner,
         )
 

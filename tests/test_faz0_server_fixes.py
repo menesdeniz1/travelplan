@@ -66,7 +66,7 @@ class _IsolatedServer(unittest.TestCase):
         self.addCleanup(tmp_dir.cleanup)
         self.tracker = PriceTracker(storage_path=os.path.join(tmp_dir.name, "watches.json"))
         patches = [
-            mock.patch.object(server_v2.multimodal_router, "flight_provider", NoNetworkFlightProvider()),
+            mock.patch.object(server_v2.route_engine, "flight_provider", NoNetworkFlightProvider()),
             mock.patch.object(server_v2, "tracker", self.tracker),
             mock.patch.object(server_v2.daemon_tracker, "scan_watch", lambda watch: None),
         ]

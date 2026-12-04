@@ -179,16 +179,6 @@ class TestSchengenRule(unittest.TestCase):
             })
         self.assertIn("Tek girişli Schengen", str(ctx.exception))
 
-    def test_trip_planner_legacy_mode_warning(self):
-        """trip_planner eski kipte (route_engine yok) uyarı verir."""
-        planner = TripPlanner(flight_provider=None, router=None, route_engine=None)
-        res = planner.plan_trip("PRG", "SKG", ["2026-10-28"], schengen_single_entry=True)
-        self.assertTrue(
-            any("Schengen kuralı bu arama kipinde uygulanmadı" in w for w in res.get("warnings", [])),
-            f"Warnings: {res.get('warnings')}"
-        )
-
-
     def test_telegram_ara_schengen_token(self):
         """Telegram /ara isteğe bağlı schengen sözcüğünü tanır."""
         from datetime import date

@@ -244,7 +244,7 @@ class TripPlannerViaEndToEndTests(unittest.TestCase):
     def test_plan_trip_via_greece_returns_options_and_candidates(self):
         flights = KeyedFlights(greece_table(with_codes=False))
         engine = RouteEngine(flights, FakeGround(), airport_db=AirportDB.load_default(), costs=FlatCosts())
-        planner = TripPlanner(flights, None, route_engine=engine)
+        planner = TripPlanner(flights, route_engine=engine)
         result = planner.plan_trip("Prag", "İstanbul", [DAY], arrive_by=f"{DAY}T23:59", via="Yunanistan",
                                    flight_search_budget=15)
         self.assertTrue(result["options"], result["warnings"])

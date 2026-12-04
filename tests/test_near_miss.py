@@ -189,7 +189,7 @@ class NearMissTests(unittest.TestCase):
             ]
         }
         engine, flights, ground = self._engine(table)
-        planner = TripPlanner(flight_provider=flights, router=ground, route_engine=engine)
+        planner = TripPlanner(flight_provider=flights, route_engine=engine)
 
         res = planner.plan_trip(
             "ATH", "PRG", ["2026-10-28"],

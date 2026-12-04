@@ -261,28 +261,25 @@ class TestTrackerLoadSave(DaemonFilterTestBase):
 
 
 class TestDaemonProviderParam(DaemonFilterTestBase):
-    def test_injected_provider_is_used_for_daemon_and_router(self):
+    def test_injected_provider_is_used_by_the_daemon(self):
         provider = FakeProvider([])
         daemon = DaemonTracker(tracker=self.tracker, notifier=self.notifier, provider=provider)
 
         self.assertIs(daemon.provider, provider)
-        self.assertIs(daemon.multimodal_router.flight_provider, provider)
 
-    def test_injected_rail_provider_is_reused_by_daemon_and_router(self):
+    def test_injected_rail_provider_is_reused_by_the_daemon(self):
         rail = FakeRailProvider()
         daemon = DaemonTracker(
             tracker=self.tracker, notifier=self.notifier, provider=FakeProvider([]), rail_provider=rail,
         )
 
         self.assertIs(daemon.rail_provider, rail)
-        self.assertIs(daemon.multimodal_router.rail_provider, rail)
 
     def test_without_rail_provider_daemon_builds_its_own_as_before(self):
         daemon = DaemonTracker(tracker=self.tracker, notifier=self.notifier, provider=FakeProvider([]))
 
         self.assertIsInstance(daemon.rail_provider, RailBusProvider)
         self.assertIsInstance(daemon.rail_provider.live_provider, LiveRailProvider)
-        self.assertIs(daemon.multimodal_router.rail_provider, daemon.rail_provider)
 
     def test_default_rail_provider_includes_flixbus_bus_source(self):
         # Stub the FlixBus class so the test never touches the network.
@@ -294,7 +291,6 @@ class TestDaemonProviderParam(DaemonFilterTestBase):
             daemon = DaemonTracker(tracker=self.tracker, notifier=self.notifier, provider=FakeProvider([]))
 
         self.assertIsInstance(daemon.rail_provider.bus_provider, StubFlixBus)
-        self.assertIs(daemon.multimodal_router.rail_provider, daemon.rail_provider)
 
     def test_default_rail_provider_has_the_same_ground_sources_as_the_server(self):
         from travel_engine.providers.google_maps_transit_provider import GoogleMapsTransitProvider

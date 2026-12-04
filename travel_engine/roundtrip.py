@@ -51,7 +51,7 @@ KIND_LABELS = {
     "ground": "Kara yolu (tren/otobüs)",
 }
 
-# Mirrors the planner's fallback penalties (travel_engine.multimodal_router / trip_planner), used only
+# Mirrors the planner's fallback penalties (travel_engine.journey_common / route_engine), used only
 # when an option has no usable "score" of its own.
 _NIGHT_WAIT_PENALTY_TRY = 1500.0
 _NIGHT_WAIT_REFERENCE_TV = 150.0
