@@ -1,3 +1,4 @@
+import json
 import os
 import threading
 import unittest
@@ -207,7 +208,7 @@ class ConvertTests(FxTestCase):
 
     def test_unknown_currency_is_none(self):
         with self.fake_network(self.frankfurter()):
-            self.assertIsNone(fx.convert_to_try(10, "USD"))
+            self.assertIsNone(fx.convert_to_try(10, "XYZ"))
 
     def test_cross_currency_is_none_when_no_rates_are_known(self):
         with self.fake_network(urllib.error.URLError("a"), urllib.error.URLError("b")):
@@ -216,6 +217,85 @@ class ConvertTests(FxTestCase):
     def test_non_numeric_amount_is_none(self):
         self.assertIsNone(fx.convert_to_try(float("nan"), "CZK"))
         self.assertIsNone(fx.convert_to_try("abc", "EUR"))
+
+
+# Inline payload (not a recorded fixture): EUR -> currency rates incl. the wider set.
+WIDE_RATES = {
+    "TRY": 50.0, "CZK": 25.0, "HUF": 400.0, "PLN": 4.0,
+    "USD": 1.25, "GBP": 0.8, "CHF": 0.9, "SEK": 11.0, "NOK": 11.5,
+    "DKK": 7.5, "RON": 5.0, "BGN": 1.95583,
+}
+
+
+def rates_body(rates) -> bytes:
+    return json.dumps({"amount": 1.0, "base": "EUR", "rates": rates}).encode("utf-8")
+
+
+class WiderCurrencyTests(FxTestCase):
+    def test_frankfurter_url_requests_every_supported_symbol(self):
+        query = fx.FRANKFURTER_URL.split("symbols=", 1)[1].split(",")
+        for code in ("TRY", "CZK", "HUF", "PLN", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "RON", "BGN"):
+            self.assertIn(code, query)
+
+    def test_gbp_and_usd_cross_through_eur(self):
+        with self.fake_network(rates_body(WIDE_RATES)) as opened:
+            gbp = fx.convert_to_try(80, "GBP")    # 80 / 0.8 = 100 EUR -> 5000 TRY
+            usd = fx.convert_to_try(125, " usd ")  # 125 / 1.25 = 100 EUR -> 5000 TRY
+        self.assertAlmostEqual(gbp, 5000.0, places=6)
+        self.assertAlmostEqual(usd, 5000.0, places=6)
+        self.assertEqual(opened.call_count, 1)
+
+    def test_every_new_currency_converts_when_quoted(self):
+        with self.fake_network(rates_body(WIDE_RATES)):
+            for code in ("USD", "GBP", "CHF", "SEK", "NOK", "DKK", "RON", "BGN"):
+                value = fx.convert_to_try(WIDE_RATES[code] * 2, code)
+                self.assertAlmostEqual(value, 2 * WIDE_RATES["TRY"], places=6, msg=code)
+
+    def test_missing_currency_is_none_but_others_still_convert(self):
+        rates = {k: v for k, v in WIDE_RATES.items() if k != "GBP"}
+        with self.fake_network(rates_body(rates)):
+            self.assertIsNone(fx.convert_to_try(80, "GBP"))
+            self.assertAlmostEqual(fx.convert_to_try(10, "EUR"), 500.0, places=6)
+            self.assertAlmostEqual(fx.convert_to_try(250, "CZK"), 500.0, places=6)
+            self.assertAlmostEqual(fx.convert_to_try(125, "USD"), 5000.0, places=6)
+            self.assertEqual(fx.get_eur_try_rate(), (50.0, "frankfurter.dev (ECB)", True))
+
+    def test_source_without_new_currencies_leaves_them_unknown(self):
+        # e.g. the recorded fixtures quote only TRY/CZK/HUF/PLN: no made-up rate for the rest.
+        with self.fake_network(self.frankfurter()):
+            for code in ("USD", "GBP", "CHF", "SEK", "NOK", "DKK", "RON", "BGN"):
+                self.assertIsNone(fx.convert_to_try(10, code), code)
+            self.assertAlmostEqual(fx.convert_to_try(2432.3, "CZK"), 100 * FRANKFURTER_TRY, places=2)
+
+    def test_new_currency_is_none_when_no_rates_known_even_with_env_override(self):
+        with mock.patch.dict(os.environ, {fx.ENV_VAR: "50"}),                 self.fake_network(urllib.error.URLError("a"), urllib.error.URLError("b")):
+            self.assertIsNone(fx.convert_to_try(80, "GBP"))
+            self.assertEqual(fx.convert_to_try(10, "EUR"), 500.0)
+
+    def test_invalid_rate_value_for_new_currency_is_dropped(self):
+        rates = dict(WIDE_RATES, USD=0, GBP="0.8", CHF=True)
+        with self.fake_network(rates_body(rates)):
+            self.assertIsNone(fx.convert_to_try(10, "USD"))
+            self.assertIsNone(fx.convert_to_try(10, "GBP"))
+            self.assertIsNone(fx.convert_to_try(10, "CHF"))
+            self.assertAlmostEqual(fx.convert_to_try(10, "EUR"), 500.0, places=6)
+
+    def test_unknown_code_is_none(self):
+        with self.fake_network(rates_body(WIDE_RATES)):
+            self.assertIsNone(fx.convert_to_try(10, "XYZ"))
+
+    def test_existing_currencies_unchanged_with_wider_payload(self):
+        with self.fake_network(rates_body(WIDE_RATES)):
+            self.assertEqual(fx.convert_to_try(123.0, "TRY"), 123.0)
+            self.assertAlmostEqual(fx.convert_to_try(10, "EUR"), 500.0, places=6)
+            self.assertAlmostEqual(fx.convert_to_try(250, "CZK"), 500.0, places=6)
+            self.assertAlmostEqual(fx.convert_to_try(4000, "HUF"), 500.0, places=6)
+            self.assertAlmostEqual(fx.convert_to_try(40, "PLN"), 500.0, places=6)
+
+    def test_open_er_fallback_supplies_new_currencies(self):
+        with self.fake_network(urllib.error.URLError("down"), rates_body(WIDE_RATES)):
+            self.assertAlmostEqual(fx.convert_to_try(80, "GBP"), 5000.0, places=6)
+            self.assertEqual(fx.get_eur_try_rate()[1], "open.er-api.com")
 
 
 if __name__ == "__main__":

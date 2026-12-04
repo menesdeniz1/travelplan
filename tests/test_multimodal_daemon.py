@@ -196,6 +196,36 @@ class ClassicMultimodalAlertTests(_ClassicBase):
         self.assertEqual(len(notifier.multimodal), 1)
         self.assertIn("transfer", notifier.multimodal[0]["note"])
 
+    def test_option_kind_is_passed_to_the_notifier(self):
+        notifier = RecordingNotifier()
+        daemon, watch = self.make(notifier)
+        daemon.scan_watch(watch)
+        self.assertEqual(notifier.multimodal[0]["option_kind"], "side_route")
+
+    def test_notifier_with_a_fixed_signature_does_not_get_option_kind(self):
+        class FixedSignatureNotifier(RecordingNotifier):
+            def send_multimodal_alert(self, origin, destination, multimodal_price, target_budget,
+                                      savings_vs_direct, journey_duration_str, segments_summary,
+                                      departure_date="", route_id="", note=""):
+                kwargs = dict(origin=origin, destination=destination, multimodal_price=multimodal_price)
+                self.multimodal.append(kwargs)
+                return {"type": "multimodal", "current_price": multimodal_price}
+
+        notifier = FixedSignatureNotifier()
+        daemon, watch = self.make(notifier)
+        res = daemon.scan_watch(watch)
+        self.assertTrue(res["triggered"])
+        self.assertEqual([a["multimodal_price"] for a in notifier.multimodal], [SIDE_PRICE])
+        self.assertEqual(watch.last_mm_alert_price, SIDE_PRICE)
+
+    def test_real_notifier_uses_the_side_route_hint(self):
+        notifier = _real_notifier(self.tmpdir, telegram=True)
+        daemon, watch = self.make(notifier)
+        with mock.patch.object(notifier, "_post_telegram", return_value=(True, "")) as post:
+            daemon.scan_watch(watch)
+        text = post.call_args[0][0]
+        self.assertIn("Uçuş ve kara yolu aşamaları ayrı ayrı biletlenir", text)
+
 
 def _real_notifier(tmpdir, telegram):
     notifier = AlertNotifier(alerts_file=os.path.join(tmpdir, "alerts.json"),

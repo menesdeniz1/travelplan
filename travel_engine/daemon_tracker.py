@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import inspect
 import logging
 import os
 import re
@@ -88,6 +89,23 @@ def _extras_note(option: Any) -> str:
 
 # "Ticket prices known" for watch budgets; shared with roundtrip.cheapest_side_combo.
 _option_price = option_price
+
+
+def _accepts_kwarg(func: Any, name: str) -> bool:
+    """True when func takes the keyword argument name (declared, or through **kwargs)."""
+    try:
+        params = inspect.signature(func).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD
+               or (p.name == name and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                                 inspect.Parameter.KEYWORD_ONLY))
+               for p in params)
+
+
+def _option_kind(option: Any) -> str:
+    """The planner option's kind ('' if unknown), passed to send_multimodal_alert as option_kind."""
+    return str(option.get("kind") or "") if isinstance(option, dict) else ""
 
 
 def _minutes(value: Any) -> int:
@@ -427,6 +445,17 @@ class DaemonTracker:
         except Exception:
             return False
 
+    def _drop_unsupported_option_kind(self, kwargs: Dict[str, Any]) -> Dict[str, Any]:
+        """Remove option_kind from send_multimodal_alert kwargs when the notifier does not take it.
+
+        Like dedupe_key, it is passed only when it can be used: a notifier stand-in with a fixed
+        signature keeps working.
+        """
+        if "option_kind" in kwargs and not _accepts_kwarg(
+                getattr(self.notifier, "send_multimodal_alert", None), "option_kind"):
+            kwargs.pop("option_kind")
+        return kwargs
+
     @staticmethod
     def _telegram_failed(telegram_configured: bool, alert: Any) -> bool:
         """True when Telegram is configured but the alert's Telegram message did not go out."""
@@ -606,7 +635,7 @@ class DaemonTracker:
                 else:
                     kwargs = self._side_alert_kwargs(watch, option, price, side_budget, direct_price)
                     kwargs.update(extra)
-                    alert = self.notifier.send_multimodal_alert(**kwargs)
+                    alert = self.notifier.send_multimodal_alert(**self._drop_unsupported_option_kind(kwargs))
                 alerts.append(alert)
             except Exception:
                 # Same outcome as a failed Telegram send: release the claim so the next scan retries.
@@ -670,7 +699,7 @@ class DaemonTracker:
         if option.get("kind") == "roundtrip":
             # The combination carries the return legs after the outbound ones: say so in the alert
             lines.insert(0, "Gidiş-dönüş (gidiş + dönüş toplamı)")
-        return dict(
+        kwargs = dict(
             origin=watch.origin,
             destination=watch.destination,
             multimodal_price=price,
@@ -681,6 +710,10 @@ class DaemonTracker:
             departure_date=_iso_date(option.get("depart_at")),
             route_id="",
         )
+        kind = _option_kind(option)
+        if kind:
+            kwargs["option_kind"] = kind
+        return kwargs
 
     def scan_watch(self, watch: TripWatch) -> Dict[str, Any]:
         """Perform a live scan for a single watch and evaluate target budget."""
@@ -954,7 +987,7 @@ class DaemonTracker:
             mm_kwargs = self._classic_mm_alert_kwargs(watch, mm_option, mm_price, mm_savings, dep_date)
             if telegram_configured:
                 mm_kwargs["dedupe_key"] = f"watch:{watch.id}:mm:{dep_date}"
-            mm_alert = self.notifier.send_multimodal_alert(**mm_kwargs)
+            mm_alert = self.notifier.send_multimodal_alert(**self._drop_unsupported_option_kind(mm_kwargs))
         except Exception:
             # Same outcome as a failed Telegram send: release the claim so the next scan retries.
             logger.exception(f"Error sending multimodal alert for {watch.id}; will retry next scan")
@@ -996,6 +1029,9 @@ class DaemonTracker:
         note = _extras_note(option)
         if note:
             kwargs["note"] = note
+        kind = _option_kind(option)
+        if kind:
+            kwargs["option_kind"] = kind
         return kwargs
 
     def scan_all_watches(self) -> List[Dict[str, Any]]:

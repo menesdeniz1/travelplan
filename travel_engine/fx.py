@@ -1,4 +1,9 @@
-"""EUR -> TRY and CZK/HUF/PLN -> TRY exchange rates for showing rail fares in lira.
+"""EUR -> TRY and other-currency -> TRY exchange rates for showing fares in lira.
+
+Supported currencies: TRY, EUR, CZK, HUF, PLN, USD, GBP, CHF, SEK, NOK, DKK, RON, BGN.
+Non-EUR currencies are converted through EUR with the same live rate table as
+EUR -> TRY. A currency missing from the live response cannot be converted
+(``None``); no fixed or made-up cross rate is ever used for it.
 
 Live rates come from two free sources, tried in order:
   1. Frankfurter (ECB reference rates). The old host api.frankfurter.app now
@@ -33,14 +38,18 @@ ENV_VAR = "TRAVELPLAN_EUR_TRY"
 # sources are reachable (about 55.7 in mid-October 2026) they are used instead.
 DEFAULT_EUR_TRY_RATE = 54.0
 
-FRANKFURTER_URL = "https://api.frankfurter.dev/v1/latest?base=EUR&symbols=TRY,CZK,HUF,PLN"
-OPEN_ER_API_URL = "https://open.er-api.com/v6/latest/EUR"
+# Currencies converted to TRY through EUR (EUR -> currency rate from the live table).
+# A source may omit some of them (e.g. ECB no longer quoting one): only that currency
+# then converts to None; EUR -> TRY and the others are unaffected.
+_CROSS_CURRENCIES = ("CZK", "HUF", "PLN", "USD", "GBP", "CHF", "SEK", "NOK", "DKK", "RON", "BGN")
+_SYMBOLS = ("TRY",) + _CROSS_CURRENCIES
+
+FRANKFURTER_URL = "https://api.frankfurter.dev/v1/latest?base=EUR&symbols=" + ",".join(_SYMBOLS)
+OPEN_ER_API_URL = "https://open.er-api.com/v6/latest/EUR"  # returns every currency it knows
 _SOURCES: Tuple[Tuple[str, str], ...] = (
     ("frankfurter.dev (ECB)", FRANKFURTER_URL),
     ("open.er-api.com", OPEN_ER_API_URL),
 )
-_SYMBOLS = ("TRY", "CZK", "HUF", "PLN")
-_CROSS_CURRENCIES = ("CZK", "HUF", "PLN")
 
 CACHE_TTL_SECONDS = 12 * 3600
 RETRY_AFTER_FAILURE_SECONDS = 10 * 60
@@ -147,7 +156,11 @@ def get_eur_try_rate(timeout: float = 6.0) -> Tuple[float, str, bool]:
 
 
 def convert_to_try(amount: float, currency: str, timeout: float = 6.0) -> Optional[float]:
-    """Convert ``amount`` in EUR, CZK, HUF, PLN or TRY to lira. None when unknown. Never raises."""
+    """Convert ``amount`` to lira. None when unknown. Never raises.
+
+    Supported: TRY, EUR and the cross currencies CZK, HUF, PLN, USD, GBP, CHF, SEK,
+    NOK, DKK, RON, BGN. A cross currency missing from the live rate table gives None.
+    """
     try:
         value = float(amount)
         if not math.isfinite(value):
