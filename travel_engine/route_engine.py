@@ -1825,12 +1825,15 @@ class _Run:
         """Second flights of separate-ticket chains: connection airport -> destination on the next day.
 
         Only for connection airports (hubs and dest-side LCC candidates) where a flight of the depart
-        date landed, and only when arrive_by allows an arrival on the next day.
+        date landed, and only when arrive_by allows an arrival on the next day. The destination is searched
+        by the same endpoints as the direct category, so a region (Crete: HER, CHQ) is searched by its own
+        airport codes; a country destination keeps its single request.
         """
         if self.via or self.max_stops < 1:
             return []
-        dest_req = self.request(self.places[1])
-        dest_codes = set(self.places[1].codes)
+        dest = self.places[1]
+        dest_reqs = [self.request(dest)] if dest.kind == "country" else self.endpoints(dest)
+        dest_codes = set(dest.codes)
         connect = list(dict.fromkeys(list(self.hubs) + [ap.iata for ap, _, own in self.dest_side if not own]))
         out: List[Tuple[Any, Any, str]] = []
         for date in self.dates:
@@ -1841,10 +1844,10 @@ class _Run:
                       for flight in flights}
             for code in connect:
                 if code in landed and code not in dest_codes:
-                    out.append(((code, code), dest_req, nxt))
+                    out.extend(((code, code), dest_req, nxt) for dest_req in dest_reqs)
             # Overnight ground into a far origin candidate: its flights leave the next morning
             for ap, _km in self.origin_far:
-                out.append(((ap.iata, ap.iata), dest_req, nxt))
+                out.extend(((ap.iata, ap.iata), dest_req, nxt) for dest_req in dest_reqs)
         return out
 
     def plan_auto(self) -> None:
