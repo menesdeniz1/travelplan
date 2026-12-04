@@ -2,7 +2,6 @@
 
 import time
 import unittest
-from unittest import mock
 
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
 

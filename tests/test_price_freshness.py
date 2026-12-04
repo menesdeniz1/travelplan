@@ -4,11 +4,10 @@ import datetime
 import os
 import tempfile
 import unittest
-from unittest import mock
 
 from travel_engine.flight_cache import FlightCache
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
-from travel_engine.route_engine import RouteEngine, _Flight, _Leg, _serialise_leg
+from travel_engine.route_engine import _Flight, _Leg, _serialise_leg
 
 
 class PriceFreshnessTests(unittest.TestCase):

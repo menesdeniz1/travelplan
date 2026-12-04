@@ -141,7 +141,7 @@ class RealDataAlertTests(unittest.TestCase):
             target_budget_try=7000.0, direct_budget_try=10000.0,
             trip_query=dict(OUTBOUND_QUERY), include_multimodal=False,
         )
-        res = daemon.scan_watch(watch)
+        daemon.scan_watch(watch)
         self.assertEqual(len(self.notifier.alerts), 1)
         alert = self.notifier.alerts[0]
         self.assertEqual(alert["current_price"], 9000.0)
@@ -186,7 +186,7 @@ class RealDataAlertTests(unittest.TestCase):
             target_budget_try=7000.0, direct_budget_try=10000.0,
             trip_query=dict(OUTBOUND_QUERY), include_multimodal=True,
         )
-        res = daemon.scan_watch(watch)
+        daemon.scan_watch(watch)
         self.assertEqual(len(self.notifier.mm_alerts), 1)
         alert = self.notifier.mm_alerts[0]
         self.assertEqual(alert["multimodal_price"], 6500.0)

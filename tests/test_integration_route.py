@@ -6,7 +6,6 @@ tests/test_route_engine.py; the scenario is Milano -> Barcelona (flight, or Berg
 
 import unittest
 from dataclasses import replace
-from datetime import datetime
 
 from travel_engine.airports import AirportDB, haversine_km
 from travel_engine.providers.rail_bus_provider import ScheduledSegment

@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from travel_engine.flight_cache import CALENDAR_RETENTION_SECS, FlightCache, route_key
+from travel_engine.flight_cache import FlightCache, route_key
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
 
 

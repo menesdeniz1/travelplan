@@ -3,7 +3,6 @@ import tempfile
 from unittest import mock
 from travel_engine.daemon_tracker import check_flight_time_match
 from travel_engine.tracker import PriceTracker
-from travel_engine.models import TripWatch
 from travel_engine.storage import DB_ENV_VAR
 import os
 

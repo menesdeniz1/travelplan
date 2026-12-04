@@ -33,7 +33,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo

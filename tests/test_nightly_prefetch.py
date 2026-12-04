@@ -108,7 +108,7 @@ class TestNightlyPrefetch(unittest.TestCase):
             watch_id="w3_flight",
         )
 
-        results = self.daemon.prefetch_watches(now=datetime(2026, 10, 20, 3, 30))
+        self.daemon.prefetch_watches(now=datetime(2026, 10, 20, 3, 30))
 
         # Only active trip watch w1 was prefetched
         self.assertEqual(len(self.planner.calls), 1)

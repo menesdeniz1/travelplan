@@ -31,7 +31,6 @@ from ..airports import (
 from ..flight_cache import (
     CACHEABLE_STATUSES,
     CALENDAR_RETENTION_SECS,
-    STATUS_OK,
     FlightCache,
     default_path,
     route_key,
@@ -370,7 +369,7 @@ class _BrowserSlots:
         import time as _stdlib_time
         if priority is None:
             try:
-                from travel_engine.google_budget import get_current_priority, PRIORITY_INTERACTIVE
+                from travel_engine.google_budget import get_current_priority
                 priority = get_current_priority()
             except Exception:
                 priority = "interactive"

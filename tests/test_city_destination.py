@@ -5,7 +5,7 @@ IST and SAW) return all matching direct flights when queried by city name.
 """
 
 import unittest
-from travel_engine.airports import AirportDB, haversine_km
+from travel_engine.airports import haversine_km
 from travel_engine.route_engine import RouteEngine
 
 

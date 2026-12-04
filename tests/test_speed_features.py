@@ -12,10 +12,8 @@ import threading
 import time
 import unittest
 from dataclasses import replace
-from datetime import datetime
 from unittest import mock
 
-from travel_engine import flight_cache as fc
 from travel_engine.airports import AirportDB, haversine_km
 from travel_engine.flight_cache import FlightCache
 from travel_engine.providers import google_flights_provider as gfp

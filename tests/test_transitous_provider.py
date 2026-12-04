@@ -20,12 +20,10 @@ from datetime import date, datetime, timedelta, timezone
 from unittest import mock
 
 from travel_engine import fx
-from travel_engine.airports import AirportDB, haversine_km
+from travel_engine.airports import AirportDB
 from travel_engine.providers import transitous_provider as tp
 from travel_engine.providers.rail_bus_provider import (
-    ROAD_DISTANCE_FACTOR,
     RailBusProvider,
-    estimate_price_eur,
 )
 from travel_engine.providers.transitous_provider import TransitousProvider
 

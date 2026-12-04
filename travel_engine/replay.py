@@ -17,7 +17,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from travel_engine.money import ensure_flight_card_price
 from travel_engine.providers.rail_bus_provider import (
