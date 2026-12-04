@@ -399,15 +399,10 @@ class ProviderCacheTests(unittest.TestCase):
                    for name in ("live", "bus", "trenitalia", "timetable")}
         provider = make_provider(None, clock=self.clock, live=sources["live"], bus=sources["bus"],
                                  trenitalia=sources["trenitalia"], timetable=sources["timetable"])
-        started = time.monotonic()
         provider.find_ground("Vienna", "Prague", DAY, allow_estimate=False)
-        elapsed = time.monotonic() - started
-        # All four sources were in flight together, and the day took about one source's time, not the sum
-        # (sequential: 0.3 + 0.3 + 2 x 0.3 + 2 x 0.3 s, the two paged sources asking twice).
-        # Parallel takes about 0.6 s (a paged source asks twice). The limit sits well above that for a slow
-        # CI runner measuring coverage, and still under the 1.8 s a sequential run needs.
+        # All four sources were in flight together. No wall-clock assertion: a loaded runner would fail it
+        # without any defect, and the in-flight count already proves the parallelism.
         self.assertEqual(shared["max_in_flight"], 4)
-        self.assertLess(elapsed, 1.5)
 
 
 class LiveDayEquivalenceTests(unittest.TestCase):

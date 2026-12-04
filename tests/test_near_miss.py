@@ -152,10 +152,12 @@ class NearMissTests(unittest.TestCase):
             ]
         }
         engine1, flights1, ground1 = self._engine(table)
-        engine1.search("ATH", "PRG", ["2026-10-28"], arrive_by="2026-10-28T12:00")
+        res1 = engine1.search("ATH", "PRG", ["2026-10-28"], arrive_by="2026-10-28T12:00")
+        self.assertTrue(res1.get("near_misses"), "the first run must actually collect a near miss")
 
+        # Second run without arrive_by: nothing is filtered, so no near miss is collected
         engine2, flights2, ground2 = self._engine(table)
-        engine2.search("ATH", "PRG", ["2026-10-28"], arrive_by="2026-10-28T12:00")
+        engine2.search("ATH", "PRG", ["2026-10-28"])
 
         self.assertEqual(flights1.calls, flights2.calls)
         self.assertEqual(ground1.calls, ground2.calls)

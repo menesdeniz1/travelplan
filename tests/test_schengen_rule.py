@@ -187,9 +187,6 @@ class TestSchengenRule(unittest.TestCase):
         self.assertEqual(cmd["origin"], "Prag")
         self.assertEqual(cmd["destination"], "İstanbul")
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class SchengenUnknownPointTests(unittest.TestCase):
     def test_unknown_point_between_schengen_points_is_skipped(self):
@@ -202,3 +199,7 @@ class SchengenUnknownPointTests(unittest.TestCase):
         )
         state = _State(("p", 1), t, legs, 2, 1, True, ())
         self.assertFalse(_violates_schengen(state, AirportDB.load_default()))
+
+
+if __name__ == "__main__":
+    unittest.main()
