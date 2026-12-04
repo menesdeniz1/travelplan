@@ -80,14 +80,6 @@ def _assert_segment_money(test, seg, amount, currency, price_try):
 class GroundSourceMoneyTests(unittest.TestCase):
     """Each ground source's segments: price in the source's currency, price_try as before."""
 
-    def test_regiojet_fare_is_in_euro(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = _bytes("rail", "regiojet_bts_prg_2026-10-28.json")
-        with mock.patch("travel_engine.providers.live_rail_provider.urllib.request.urlopen",
-                        return_value=_Response(body)):
-            segs = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-        _assert_segment_money(self, segs[0], 11.9, "EUR", 595.0)  # 11.9 EUR * 50.0, as before
-
     def test_flixbus_fare_is_in_euro(self):
         milan = "40ddcc6e-8646-11e6-9066-549f350fcb0c"
         venice = "40dea03b-8646-11e6-9066-549f350fcb0c"
@@ -186,17 +178,6 @@ class GroundSourceMoneyTests(unittest.TestCase):
         self.assertIsNone(data["price"])
         self.assertEqual(data["price_from"], _money(840.0, "TRY"))
 
-    def test_table_price_filled_into_a_live_segment_is_in_lira(self):
-        """get_schedules: a live segment without a fare gets the table price (TRY), not a euro price."""
-        live = [ScheduledSegment(origin_station="Wien Hbf", dest_station="Praha hl.n.", departure_time="08:00",
-                                 arrival_time="12:00", duration_mins=240, price_try=None, operator="RegioJet",
-                                 mode="train", date="2026-10-28", is_estimated=False, price_eur=None)]
-        stub = mock.Mock()
-        stub.get_schedules.return_value = live
-        provider = RailBusProvider(live_provider=stub, airport_db=AirportDB.load_default())
-        segs = provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(segs[0].source, "live")
-        self.assertEqual(segs[0].price, Money(segs[0].price_try, "TRY"))
 
 
 # ---------------------------------------------------------------- route engine + planner

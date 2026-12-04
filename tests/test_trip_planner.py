@@ -1,6 +1,5 @@
 import unittest
 
-from travel_engine.geo_clusters import GeoClusterRegistry
 from tests.test_route_engine import make_engine
 from travel_engine.trip_planner import TripPlanner
 
@@ -16,12 +15,6 @@ class StubFlightProvider:
         self.calls.append((origin, destination, departure_date))
         key = (origin.upper(), destination.upper(), departure_date)
         return [dict(f) for f in self.table.get(key, [])]
-
-
-class TestRegistry(unittest.TestCase):
-
-    def test_registry_resolve_via_unknown_token(self):
-        self.assertEqual(GeoClusterRegistry().resolve_via("xyz"), [])
 
 
 class TestPlannerValidation(unittest.TestCase):

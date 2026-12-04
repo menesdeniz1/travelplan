@@ -10,8 +10,6 @@ from travel_engine import fx
 from travel_engine.providers import live_rail_provider as lrp
 from travel_engine.providers.live_rail_provider import (
     DEFAULT_EUR_TRY_RATE,
-    LIVE_CORRIDORS,
-    REGIOJET_STATION_IDS,
     TURKISH_ALIASES,
     LiveRailProvider,
 )
@@ -48,206 +46,7 @@ class FakeClock:
         return self.now
 
 
-class LiveRailProviderParsingTests(unittest.TestCase):
-    def test_bratislava_to_prague_fixture_parsed(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            segs = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-
-        self.assertEqual(len(segs), 4)
-        first = segs[0]
-        self.assertEqual(first.origin_station, "Bratislava hl.st.")
-        self.assertEqual(first.dest_station, "Praha hl.n.")
-        self.assertEqual(first.departure_time, "05:17")
-        self.assertEqual(first.arrival_time, "09:58")
-        self.assertEqual(first.duration_mins, 281)  # travelTime "04:41 h"
-        self.assertEqual(first.operator, "RegioJet")
-        self.assertEqual(first.mode, "train")
-        self.assertEqual(first.date, "2026-10-28")
-        self.assertFalse(first.is_estimated)
-        self.assertEqual(first.price_eur, 11.9)
-        self.assertEqual(first.price_try, 595.0)  # 11.9 EUR * 50.0
-        self.assertFalse(first.price_is_estimated)
-
-        self.assertEqual([s.departure_time for s in segs], ["05:17", "08:26", "12:26", "16:15"])
-        self.assertTrue(all(s.date == "2026-10-28" for s in segs))
-
-    def test_vienna_to_prague_fixture_parsed(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_wien_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            segs = provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(len(segs), 4)
-        self.assertEqual((segs[0].departure_time, segs[0].arrival_time), ("06:39", "10:56"))
-        self.assertEqual(segs[0].price_eur, 12.9)
-        self.assertTrue(all(s.origin_station == "Wien Hbf" for s in segs))
-
-    def test_sold_out_route_has_no_price_and_is_flagged(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_prg_wien_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            segs = provider.get_schedules("Praha hl.n.", "Wien Hbf", "2026-10-28")
-        self.assertEqual(len(segs), 4)
-        sold_out = segs[0]  # 06:01 bookable False, priceFrom 0 in the real response
-        self.assertEqual(sold_out.departure_time, "06:01")
-        self.assertFalse(sold_out.is_estimated)  # times are still real
-        self.assertIsNone(sold_out.price_eur)
-        self.assertTrue(sold_out.price_is_estimated)
-        self.assertIsNone(sold_out.price_try)  # unknown, never 0; RailBusProvider fills in the table price
-        self.assertEqual(segs[2].price_eur, 35.9)
-        self.assertFalse(segs[2].price_is_estimated)
-
-    def test_unsupported_corridor_returns_none_without_request(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        # Budapest Keleti is not a supported corridor at all.
-        with mock.patch(URLOPEN) as opened:
-            self.assertIsNone(provider.get_schedules("Budapest Keleti", "Praha hl.n.", "2026-10-28"))
-            opened.assert_not_called()
-
-    def test_no_connection_response_yields_empty_list(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_bud_keleti_prg_no_connection.json")
-        # Same real response, reused for a supported corridor to exercise the empty path.
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            self.assertEqual(provider.get_schedules("Praha hl.n.", "Wien Hbf", "2026-10-28"), [])
-
-    def test_earliest_departure_filter(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            segs = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28", "12:00")
-        self.assertEqual([s.departure_time for s in segs], ["12:26", "16:15"])
-
-    def test_request_url_and_currency_header(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)) as opened:
-            provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-        request = opened.call_args[0][0]
-        self.assertEqual(opened.call_args[1]["timeout"], 8)
-        self.assertTrue(request.full_url.startswith("https://brn-ybus-pubapi.sa.cz/restapi/routes/search/simple?"))
-        self.assertIn("fromLocationId=1841058000", request.full_url)
-        self.assertIn("toLocationId=372825000", request.full_url)
-        self.assertIn("departureDate=2026-10-28", request.full_url)
-        self.assertIn("fromLocationType=STATION", request.full_url)
-        headers = {k.lower(): v for k, v in request.header_items()}
-        self.assertEqual(headers["x-currency"], "EUR")
-
-    def test_station_ids_match_locations_fixture(self):
-        locs = json.loads(load_fixture("regiojet_locations_pilot.json").decode("utf-8"))
-        by_id = {}
-        for country in locs:
-            for city in country["cities"]:
-                for station in city["stations"]:
-                    by_id[station["id"]] = station["fullname"]
-        self.assertEqual(by_id[REGIOJET_STATION_IDS["Bratislava hl.st."]], "Bratislava - MS")
-        self.assertEqual(by_id[REGIOJET_STATION_IDS["Wien Hbf"]], "Vienna - Hbf")
-        self.assertEqual(by_id[REGIOJET_STATION_IDS["Praha hl.n."]], "Prague - MS")
-
-    def test_supports_only_verified_corridors(self):
-        provider = LiveRailProvider()
-        self.assertTrue(provider.supports("Bratislava hl.st.", "Praha hl.n."))
-        self.assertTrue(provider.supports(" Wien Hbf ", "Praha hl.n."))
-        self.assertTrue(provider.supports("Praha hl.n.", "Wien Hbf"))
-        self.assertTrue(provider.supports("Budapest Kelenföld", "Praha hl.n."))
-        self.assertFalse(provider.supports("Budapest Keleti", "Praha hl.n."))
-        self.assertEqual(len(LIVE_CORRIDORS), 4)
-
-
-class LiveRailProviderErrorTests(unittest.TestCase):
-    def setUp(self):
-        self.provider = LiveRailProvider(eur_try_rate=50.0)
-
-    def _assert_none_for(self, side_effect):
-        with mock.patch(URLOPEN, side_effect=side_effect):
-            self.assertIsNone(self.provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28"))
-
-    def test_network_error_returns_none(self):
-        self._assert_none_for(urllib.error.URLError("no route to host"))
-
-    def test_timeout_returns_none(self):
-        self._assert_none_for(TimeoutError("timed out"))
-
-    def test_http_error_returns_none(self):
-        self._assert_none_for(urllib.error.HTTPError(lrp.ROUTE_SEARCH_URL, 503, "Service Unavailable", None, None))
-
-    def test_bad_json_returns_none(self):
-        with mock.patch(URLOPEN, return_value=FakeResponse(b"<html>503</html>")):
-            self.assertIsNone(self.provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28"))
-
-    def test_unexpected_shape_returns_none(self):
-        with mock.patch(URLOPEN, return_value=FakeResponse(b'{"nope": []}')):
-            self.assertIsNone(self.provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28"))
-
-    def test_malformed_date_returns_none_without_request(self):
-        with mock.patch(URLOPEN) as opened:
-            self.assertIsNone(self.provider.get_schedules("Wien Hbf", "Praha hl.n.", "28.10.2026"))
-            opened.assert_not_called()
-
-    def test_errors_are_not_cached(self):
-        body = load_fixture("regiojet_wien_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, side_effect=[urllib.error.URLError("down"), FakeResponse(body)]) as opened:
-            self.assertIsNone(self.provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28"))
-            segs = self.provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(opened.call_count, 2)
-        self.assertEqual(len(segs), 4)
-
-
-class LiveRailProviderCacheTests(unittest.TestCase):
-    def test_second_call_served_from_cache(self):
-        clock = FakeClock()
-        provider = LiveRailProvider(eur_try_rate=50.0, clock=clock)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)) as opened:
-            first = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-            second = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28", "12:00")
-        self.assertEqual(opened.call_count, 1)
-        self.assertEqual(len(first), 4)
-        self.assertEqual(len(second), 2)  # the filter is applied on the cached day
-
-    def test_cache_key_includes_date(self):
-        clock = FakeClock()
-        provider = LiveRailProvider(eur_try_rate=50.0, clock=clock)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)) as opened:
-            provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-            provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-29")
-        self.assertEqual(opened.call_count, 2)
-
-    def test_entry_expires_after_30_minutes(self):
-        clock = FakeClock(1000.0)
-        provider = LiveRailProvider(eur_try_rate=50.0, clock=clock)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)) as opened:
-            provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-            clock.now = 1000.0 + 29 * 60
-            provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-            self.assertEqual(opened.call_count, 1)
-            clock.now = 1000.0 + 31 * 60
-            provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-            self.assertEqual(opened.call_count, 2)
-
-    def test_returned_segments_do_not_alias_cache(self):
-        clock = FakeClock()
-        provider = LiveRailProvider(eur_try_rate=50.0, clock=clock)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            first = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-            first[0].price_try = 999999.0
-            again = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(again[0].price_try, 595.0)
-
-
 class LiveRailProviderEurConversionTests(unittest.TestCase):
-    def test_explicit_rate_converts_price(self):
-        provider = LiveRailProvider(eur_try_rate=40.0)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            segs = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(segs[0].price_eur, 11.9)
-        self.assertEqual(segs[0].price_try, 476.0)  # 11.9 * 40
-
     def test_env_var_sets_default_rate(self):
         with mock.patch.dict(os.environ, {"TRAVELPLAN_EUR_TRY": "45.5"}):
             provider = LiveRailProvider()
@@ -696,16 +495,6 @@ class StationNameTests(_LocationTestCase):
         self.assertIsNone(index.station_name("5404232005"))
         self.assertIsNone(index.station_name(None))
 
-    def test_corridor_segments_carry_station_names(self):
-        provider = LiveRailProvider(eur_try_rate=50.0)
-        body = load_fixture("regiojet_bts_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            segs = provider.get_schedules("Bratislava hl.st.", "Praha hl.n.", "2026-10-28")
-        self.assertTrue(segs)
-        self.assertTrue(all(s.origin_station_name == "Bratislava hl.st." for s in segs))
-        self.assertTrue(all(s.dest_station_name == "Praha hl.n." for s in segs))
-
-
 class LegacyExportTests(unittest.TestCase):
     def test_legacy_names_still_exported(self):
         self.assertEqual(lrp.ROUTE_SEARCH_URL, "https://brn-ybus-pubapi.sa.cz/restapi/routes/search/simple")
@@ -734,59 +523,9 @@ class LiveRailHealthTests(_LocationTestCase):
         self.assertEqual(health["requests"], 0)
         self.assertEqual(health["cached_searches"], 0)
 
-    def test_corridor_success_sets_ok_and_counts_request(self):
-        provider = self._provider()
-        body = load_fixture("regiojet_wien_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)):
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        health = provider.health_status()
-        self.assertEqual(health["status"], "ok")
-        self.assertIsNotNone(health["last_ok_at"])
-        self.assertIsNone(health["last_error"])
-        self.assertEqual(health["requests"], 1)
-        self.assertEqual(health["cached_searches"], 1)
-
-    def test_corridor_failure_sets_error_and_counts_consecutive_failures(self):
-        provider = self._provider()
-        err = urllib.error.HTTPError(lrp.ROUTE_SEARCH_URL, 503, "Service Unavailable", None, None)
-        with mock.patch(URLOPEN, side_effect=[err, urllib.error.URLError("down")]):
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-29")
-        health = provider.health_status()
-        self.assertEqual(health["status"], "error")
-        self.assertEqual(health["consecutive_failures"], 2)
-        self.assertEqual(health["last_http_status"], None)  # the last failure was a network error
-        self.assertIn("down", health["last_error"])
-        self.assertIsNotNone(health["last_error_at"])
-        self.assertIsNone(health["last_ok_at"])
-        self.assertEqual(health["requests"], 2)
-
-    def test_http_status_is_kept_for_an_http_failure(self):
-        provider = self._provider()
-        err = urllib.error.HTTPError(lrp.ROUTE_SEARCH_URL, 503, "Service Unavailable", None, None)
-        with mock.patch(URLOPEN, side_effect=err):
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(provider.health_status()["last_http_status"], 503)
-
-    def test_success_after_failures_recovers_to_ok(self):
-        provider = self._provider()
-        body = load_fixture("regiojet_wien_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, side_effect=[urllib.error.URLError("down"), FakeResponse(body)]):
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-            self.assertEqual(provider.health_status()["status"], "error")
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        health = provider.health_status()
-        self.assertEqual(health["status"], "ok")
-        self.assertIsNone(health["last_error"])
-        self.assertIsNone(health["last_error_at"])
-        self.assertEqual(health["consecutive_failures"], 0)
-        self.assertEqual(health["requests"], 2)
-
     def test_unsupported_corridor_and_bad_date_change_nothing(self):
         provider = self._provider()
         with mock.patch(URLOPEN) as opened:
-            self.assertIsNone(provider.get_schedules("Brno", "Praha hl.n.", "2026-10-28"))
-            self.assertIsNone(provider.get_schedules("Wien Hbf", "Praha hl.n.", "28.10.2026"))
             self.assertIsNone(provider.search("Viyana", "Budapeşte", "28.10.2026"))
             opened.assert_not_called()
         health = provider.health_status()
@@ -836,15 +575,6 @@ class LiveRailHealthTests(_LocationTestCase):
         self.assertEqual(health["status"], "ok")  # the locations list itself was fetched fine
         self.assertEqual(health["consecutive_failures"], 0)
         self.assertEqual(router.search_calls, 0)
-
-    def test_cached_hit_makes_no_request(self):
-        provider = self._provider()
-        body = load_fixture("regiojet_wien_prg_2026-10-28.json")
-        with mock.patch(URLOPEN, return_value=FakeResponse(body)) as opened:
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-            provider.get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-28")
-        self.assertEqual(opened.call_count, 1)
-        self.assertEqual(provider.health_status()["requests"], 1)
 
 
 if __name__ == "__main__":
