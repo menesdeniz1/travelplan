@@ -1,8 +1,12 @@
 """Tests for Tour Explore UI (T18 - PLN-15b)."""
 
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
 class TestTourExploreUi(unittest.TestCase):
@@ -49,6 +53,7 @@ class TestTourExploreUi(unittest.TestCase):
         self.assertIn("btnTourSearch.disabled = true", self.js)
         self.assertIn("btnTourSearch.disabled = false", self.js)
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js bulunamadı; mock render testi atlandı")
     def test_mock_render_and_html_dump(self):
         """5. Sahte sonuçla tablo oluşturulabilmeli ve HTML dökümü doğrulanabilmeli."""
         node_script = """
@@ -119,19 +124,27 @@ const mock_data = {
 };
 
 window.renderTourExploreResults(mock_data);
-const outDir = 'docs/agent/reports/T18';
-if (!fs.existsSync(outDir)) fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(outDir + '/tour_explore_ui_mock.html', container.innerHTML, 'utf8');
+// Döküm, izlenen docs/ dosyası yerine testin verdiği geçici yola yazılır.
+fs.writeFileSync(process.env.TOUR_DUMP_PATH, container.innerHTML, 'utf8');
 console.log('OK');
 """
-        proc = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
-        self.assertEqual(proc.returncode, 0, f"Node script failed: {proc.stderr}")
-        self.assertIn("OK", proc.stdout)
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            dump_path = os.path.join(tmp_dir, "tour_explore_ui_mock.html")
+            env = dict(os.environ, TOUR_DUMP_PATH=dump_path)
+            proc = subprocess.run(
+                ["node", "-e", node_script],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                cwd=REPO_ROOT,
+                env=env,
+            )
+            self.assertEqual(proc.returncode, 0, f"Node script failed: {proc.stderr}")
+            self.assertIn("OK", proc.stdout)
 
-        dump_path = os.path.join(os.path.dirname(__file__), "..", "docs", "agent", "reports", "T18", "tour_explore_ui_mock.html")
-        self.assertTrue(os.path.exists(dump_path), "HTML dump file must exist")
-        with open(dump_path, "r", encoding="utf-8") as f:
-            dump_html = f.read()
+            self.assertTrue(os.path.exists(dump_path), "HTML dump file must exist")
+            with open(dump_path, "r", encoding="utf-8") as f:
+                dump_html = f.read()
         self.assertIn("tour-table", dump_html)
         self.assertIn("Krakov", dump_html)
         self.assertIn("Budapeşte", dump_html)

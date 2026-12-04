@@ -571,6 +571,17 @@ def _real_only_violation(option: Dict[str, Any]) -> bool:
     return bool((option.get("cost_breakdown") or {}).get("estimated_parts"))
 
 
+def _flight_card_price(raw: Dict[str, Any]) -> Optional[float]:
+    """A flight card's fare in TRY, or None when missing, unreadable, not finite or not positive."""
+    try:
+        price = float(raw.get("total_price_try"))
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(price) or price <= 0:
+        return None
+    return price
+
+
 def _parse_flight(raw: Dict[str, Any], base: datetime, fb_from: Optional[str],
                   fb_to: Optional[str], zone_of: Any = None) -> Optional["_Flight"]:
     """A flight card searched on ``base`` (naive local departure date). The card's times are local: the
@@ -597,10 +608,9 @@ def _parse_flight(raw: Dict[str, Any], base: datetime, fb_from: Optional[str],
     while arr <= dep:
         arr_wall += timedelta(days=1)
         arr = _wall_to_utc(arr_wall, arr_zone)
-    try:
-        price = float(raw.get("total_price_try") or 0.0)
-    except (TypeError, ValueError):
-        price = 0.0
+    price = _flight_card_price(raw)
+    if price is None:
+        return None  # an unknown fare is never a 0 TRY known price (see the module docstring)
     layovers = () if raw.get("is_direct") else tuple(_layover_codes(raw, frm, to))
     return _Flight(
         frm=frm, to=to, dep=dep, arr=arr, price=price,
@@ -1389,10 +1399,14 @@ class _Run:
         base = datetime.strptime(date, DATE_FMT)
         parsed: List[_Flight] = []
         skipped = 0
+        unpriced = 0
         for item in raw:
             flight = _parse_flight(item, base, frm[1], to[1], self.airport_tz)
             if flight is None:
-                skipped += 1
+                if isinstance(item, dict) and _flight_card_price(item) is None:
+                    unpriced += 1
+                else:
+                    skipped += 1
             elif not flight.is_direct and not self.via and self.max_stops == 0:
                 # A non-stop search takes only flights confirmed non-stop; a connection (or a card whose stops
                 # are unknown) is not a non-stop, even when it is sold as one ticket.
@@ -1404,6 +1418,10 @@ class _Run:
             # the fallback). Say so, instead of dropping the flights silently.
             self.warnings.append(f"{skipped} uçuş okunamadı (havalimanı ya da saat bilgisi eksik): "
                                  f"{frm[0]} ➔ {to[0]} ({date})")
+        if unpriced:
+            # A card without a readable fare is dropped: an unknown flight price is never used as 0 TRY.
+            self.count("flight_price_unknown", unpriced)
+            self.warnings.append(f"{unpriced} uçuşun fiyatı okunamadı, atlandı: {frm[0]} ➔ {to[0]} ({date})")
         self.flight_cache[key] = parsed
         for flight in parsed:
             self.flight_index.setdefault((date, flight.frm), []).append(flight)
@@ -1452,11 +1470,28 @@ class _Run:
             self.ingest(frm, to, date, raw, error)
 
     @staticmethod
+    def is_metro_city(place: _Place) -> bool:
+        """True when the provider searches this city by its metro name (same test as its _normalize_city)."""
+        metro = _airports._metro_name(place.airports[0].iata) if place.airports else None
+        return bool(metro) and len(_airports.METRO_GROUPS.get(metro, ())) > 1
+
+    @staticmethod
     def request(place: _Place) -> Tuple[str, Optional[str]]:
         fallback = place.codes[0] if len(place.codes) == 1 else None
         return place.search_name, fallback
 
     def endpoints(self, place: _Place) -> List[Tuple[str, Optional[str]]]:
+        """Search endpoints of the origin or destination in the automatic mode.
+
+        A metro city (METRO_GROUPS, the provider searches it by the metro name) and a single-airport city
+        stay one request, and so does a name whose airports are in different countries. A non-metro city with
+        several airports, all in one country (a region such as Crete), is searched by
+        its own airport codes, ranked as in the fixed-stop mode, up to VIA_CITY_ENDS."""
+        # Same-named cities in different countries (Brest FR / BY) are not one place: they keep one request.
+        if (place.kind == "city" and len(place.airports) > 1 and not self.is_metro_city(place)
+                and len({ap.country for ap in place.airports}) == 1):
+            centers = [p.center for p in self.places[:2] if p is not place and p.center is not None]
+            return self.ranked_ends(place, centers, VIA_CITY_ENDS)
         if place.kind in ("city", "airport"):
             return [self.request(place)]
         return [(code, code) for code in place.codes[:3]]

@@ -191,6 +191,78 @@ _CITY_ALIASES: Dict[str, str] = {
     "Jerez": "Jerez de la Frontera",
     "Trapani": "Trapani (TP)",
     "Crotone": "Isola di Capo Rizzuto (KR)",
+    # Faz 0: popular destinations whose airport municipality is an island, a district or a
+    # neighbouring town (each alias names the single airport serving the place).
+    "Lyon": "Colombier-Saugnieu",
+    "Kos": "Kos Island", "İstanköy": "Kos Island",
+    "Santorini": "Santorini Island", "Santorin": "Santorini Island",
+    "Thira": "Santorini Island", "Fira": "Santorini Island",
+    "Mallorca": "Palma de Mallorca", "Majorca": "Palma de Mallorca",
+    "Mayorka": "Palma de Mallorca", "Palma": "Palma de Mallorca",
+    "Alanya": "Gazipaşa",
+    "Rodos": "Rhodes",
+    "Mikonos": "Mykonos",
+    "Zakintos": "Zakynthos", "Zante": "Zakynthos",
+    "Eivissa": "Ibiza",
+    "Kerkira": "Kerkyra (Corfu)",
+    "Karpathos": "Karpathos Island", "Kerpe": "Karpathos Island",
+    "Chios": "Chios Island", "Sakız": "Chios Island", "Sakız Adası": "Chios Island",
+    "Samos": "Samos Island", "Sisam": "Samos Island", "Sisam Adası": "Samos Island",
+    "Kefalonia": "Kefallinia Island", "Kefalonya": "Kefallinia Island",
+    "Cephalonia": "Kefallinia Island",
+    "Lesbos": "Mytilene", "Midilli": "Mytilene",
+    "Lanzarote": "San Bartolomé",
+    "Fuerteventura": "El Matorral",
+    "Gran Canaria": "Gran Canaria Island", "Las Palmas": "Gran Canaria Island",
+    "La Palma": "La Palma Island",
+    "El Hierro": "El Hierro Island",
+    "Menorca": "Mahón", "Minorka": "Mahón",
+    "Madeira": "Funchal",
+    "Pico": "Pico Island",
+    "Brač": "Gornji Humac", "Brac": "Gornji Humac",
+    "Elba": "Campo nell'Elba",
+    "Alderney": "Saint Anne",
+    "Guernsey": "Saint Peter Port",
+    "Djerba": "Mellita", "Cerbe": "Mellita",
+    "Larnaka": "Larnaca",
+    "Baf": "Paphos",
+    "Newcastle": "Newcastle upon Tyne",
+    "Kerry": "Farranfore",
+    "Knock": "Charlestown",
+    "Cluj": "Cluj-Napoca",
+    "Köstence": "Constanța",
+    "Baia Mare": "Tăuții-Măgherăuș",
+    "Târgu Mureș": "Recea", "Targu Mures": "Recea",
+    "Liège": "Grâce-Hollogne", "Liege": "Grâce-Hollogne",
+    "Ostend": "Oostende",
+    "Lugano": "Agno",
+    "Olsztyn": "Szymany",
+    "San Sebastián": "Hondarribia", "San Sebastian": "Hondarribia", "Donostia": "Hondarribia",
+    "A Coruña": "Culleredo", "La Coruña": "Culleredo",
+    "León": "La Virgen del Camino",
+    "Oviedo": "Ranón", "Asturias": "Ranón",
+    "Castellón": "Castellón de la Plana",
+    "Nîmes": "Nîmes/Garons",
+    "Perpignan": "Perpignan/Rivesaltes",
+    "Pau": "Pau/Pyrénées",
+    "Rennes": "Saint-Jacques-de-la-Lande",
+    "Toulon": "Hyères",
+    "Paderborn": "Büren",
+    "Kassel": "Calden",
+    "Klagenfurt": "Klagenfurt am Wörthersee",
+    "Kuopio": "Kuopio / Siilinjärvi",
+    "Oulu": "Oulu / Oulunsalo",
+    "Jyväskylä": "Jyväskylän Maalaiskunta",
+    "Sundsvall": "Sundsvall/ Härnösand",
+    "Hévíz": "Sármellék",
+    "Kutaisi": "Kopitnari",
+    "Hatay": "Antakya",
+    "Adana": "Tarsus", "Mersin": "Tarsus",
+    "Marrakech": "Marrakesh", "Marakeş": "Marrakesh",
+    "Kazablanka": "Casablanca",
+    "Giza": "Al Jiza", "Gize": "Al Jiza",
+    "Pristina": "Prishtina", "Priştine": "Prishtina",
+    "Kişinev": "Chişinău",
 }
 
 # Country names (Turkish and English) -> ISO 3166-1 alpha-2.
@@ -230,6 +302,45 @@ _COUNTRY_NAMES: Dict[str, Tuple[str, ...]] = {
     "IL": ("Israel", "İsrail"),
     "TN": ("Tunisia", "Tunus"),
     "MA": ("Morocco", "Fas"),
+    # Faz 0: remaining countries with airports in airports.csv
+    "AL": ("Albania", "Arnavutluk"),
+    "BA": ("Bosnia and Herzegovina", "Bosnia", "Bosna-Hersek"),
+    "BY": ("Belarus", "Beyaz Rusya"),
+    "EE": ("Estonia", "Estonya"),
+    "IS": ("Iceland", "İzlanda"),
+    "LT": ("Lithuania", "Litvanya"),
+    "LU": ("Luxembourg", "Lüksemburg"),
+    "LV": ("Latvia", "Letonya"),
+    "MD": ("Moldova",),
+    "ME": ("Montenegro", "Karadağ"),
+    "MK": ("North Macedonia", "Kuzey Makedonya", "Macedonia", "Makedonya"),
+    "MT": ("Malta",),
+    "XK": ("Kosovo", "Kosova"),
+    "FO": ("Faroe Islands", "Faroe Adaları"),
+    "GI": ("Gibraltar", "Cebelitarık"),
+    "IM": ("Isle of Man", "Man Adası"),
+    "JE": ("Jersey",),
+}
+
+# Islands and archipelagos with several airports, by name (English, Turkish, local). Unlike
+# METRO_GROUPS these are not metros: they only expand the region name itself, so "Heraklion",
+# "Chania" or "HER" still resolve to their own airport (and _metro_name is unaffected).
+# Used by find_city only when the name is not a city, alias or metro. Every code must exist
+# in airports.csv (checked by tests/test_faz0_place_names.py).
+REGION_GROUPS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
+    "Crete": (("Crete", "Girit", "Kreta", "Kriti"), ("HER", "CHQ", "JSH")),
+    "Sicily": (("Sicily", "Sicilya", "Sicilia"), ("CTA", "PMO", "TPS", "CIY")),
+    "Sardinia": (("Sardinia", "Sardunya", "Sardinya", "Sardegna"), ("CAG", "OLB", "AHO")),
+    "Corsica": (("Corsica", "Korsika", "Corse"), ("AJA", "BIA", "CLY", "FSC")),
+    "Canary Islands": (("Canary Islands", "Kanarya Adaları", "Canarias", "Islas Canarias"),
+                       ("ACE", "FUE", "LPA", "SPC", "TFN", "TFS", "VDE")),
+    "Balearic Islands": (("Balearic Islands", "Balear Adaları", "Baleares", "Illes Balears"),
+                         ("PMI", "IBZ", "MAH")),
+    "Azores": (("Azores", "Azorlar", "Azor Adaları", "Açores"),
+               ("PDL", "TER", "HOR", "SMA", "FLW", "PIX", "GRW", "SJZ")),
+}
+_REGION_INDEX: Dict[str, Tuple[str, ...]] = {
+    _norm(name): codes for names, codes in REGION_GROUPS.values() for name in names
 }
 
 _CITY_ALIAS_KEYS: Dict[str, str] = {_norm(k): _norm(v) for k, v in _CITY_ALIASES.items()}
@@ -556,7 +667,11 @@ class AirportDB:
         return self._by_iata.get(iata.strip().upper())
 
     def find_city(self, name: str) -> List[Airport]:
-        """All airports serving the city (exonyms and metro groups included), large first."""
+        """All airports serving the city (exonyms and metro groups included), large first.
+
+        A name that is no city but a multi-airport island or archipelago (REGION_GROUPS, e.g.
+        "Girit") returns all of the region's airports.
+        """
         key = _norm(name)
         if not key:
             return []
@@ -568,6 +683,11 @@ class AirportDB:
             ap = self._by_iata.get(code)
             if ap is not None:
                 found[ap.iata] = ap
+        if not found:
+            for code in _REGION_INDEX.get(key, ()):
+                ap = self._by_iata.get(code)
+                if ap is not None:
+                    found[ap.iata] = ap
         return _sort_airports(found.values())
 
     def country_airports(self, iso2: str) -> List[Airport]:

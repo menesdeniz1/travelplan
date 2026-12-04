@@ -1601,7 +1601,8 @@ class GoogleFlightsProvider:
         filtered_results = self._filter_and_rank(raw_results)
         min_price = min((f["total_price_try"] for f in filtered_results), default=None)
         detail = error_detail or f"cards={card_count} parsed={len(raw_results)} url={page_url.split('?')[0][:120]}"
-        self._finish_search(meta, status, len(filtered_results), min_price, detail)
+        # A page was really opened here: its read time (seconds) feeds the block / empty-page rate metrics.
+        self._finish_search(meta, status, len(filtered_results), min_price, detail, duration=duration)
 
         if store is not None:
             if state.get("calendar"):

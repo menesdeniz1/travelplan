@@ -365,6 +365,44 @@ class DaemonTracker:
         lock = getattr(self.tracker, "_lock", None)
         return lock if lock is not None else contextlib.nullcontext()
 
+    def _telegram_configured(self) -> bool:
+        """True when the notifier reports Telegram as configured (False if it cannot tell)."""
+        check = getattr(self.notifier, "telegram_enabled", None)
+        if not callable(check):
+            check = getattr(self.notifier, "_telegram_enabled", None)
+        if not callable(check):
+            return False
+        try:
+            return bool(check())
+        except Exception:
+            return False
+
+    @staticmethod
+    def _telegram_failed(telegram_configured: bool, alert: Any) -> bool:
+        """True when Telegram is configured but the alert's Telegram message did not go out."""
+        return telegram_configured and isinstance(alert, dict) and alert.get("telegram_sent") is False
+
+    def _release_watch_claim(self, watch: Any, price_attr: str, at_attr: str, price: float,
+                             previous_price: float | None, previous_at: str | None) -> None:
+        """Undo a classic watch's claimed alert if the claim we wrote is still the current value."""
+        with self._state_lock():
+            if getattr(watch, price_attr, None) != price:
+                return  # a newer scan has re-claimed or re-armed it; leave it alone
+            setattr(watch, price_attr, previous_price)
+            setattr(watch, at_attr, previous_at)
+
+    def _release_trip_alert_claim(self, watch: TripWatch, kind: str, price: float, previous: float | None) -> None:
+        """Undo a claimed trip alert if the claim we wrote is still the current value."""
+        with self._state_lock():
+            current = dict(watch.last_trip_alert or {})
+            if current.get(kind) != price:
+                return  # a newer scan has re-claimed or re-armed this category; leave it alone
+            if previous is None:
+                current.pop(kind, None)
+            else:
+                current[kind] = previous
+            watch.last_trip_alert = current or None
+
     def _scan_trip_watch(self, watch: TripWatch) -> Dict[str, Any]:
         """Scan a trip watch with the TripPlanner and alert on its direct / side-route budgets.
 
@@ -408,34 +446,56 @@ class DaemonTracker:
         side_hit = side_price is not None and side_price <= side_budget
 
         # Record the reading and claim each alert under the lock, then send outside it.
-        pending: list[tuple[str, Dict[str, Any], float]] = []
+        # pending entries: (kind, option, price, previous last_trip_alert value for that kind)
+        pending: list[tuple[str, Dict[str, Any], float, float | None]] = []
         with self._state_lock():
             watch.add_reading(overall_price)
             last = dict(watch.last_trip_alert or {})
+            changed = False
+            # Re-arm: a price seen above its budget clears that category's last alert, so the next
+            # drop under the budget alerts again even if it is higher than the earlier alerted price.
+            # A missing price (category not found this scan) does not re-arm.
+            if direct_price is not None and direct_budget is not None and direct_price > direct_budget:
+                changed = last.pop("direct", None) is not None or changed
+            if side_price is not None and side_budget is not None and side_price > side_budget:
+                changed = last.pop("side", None) is not None or changed
             if direct_hit and _should_alert(direct_price, last.get("direct")):
-                pending.append(("direct", best_direct, direct_price))
+                pending.append(("direct", best_direct, direct_price, last.get("direct")))
                 last["direct"] = direct_price
+                changed = True
             if side_hit and _should_alert(side_price, last.get("side")):
-                pending.append(("side", side_option, side_price))
+                pending.append(("side", side_option, side_price, last.get("side")))
                 last["side"] = side_price
-            if pending:
-                watch.last_trip_alert = last
+                changed = True
+            if changed:
+                watch.last_trip_alert = last or None
 
+        telegram_configured = self._telegram_configured() if pending else False
         alerts = []
-        for kind, option, price in pending:
+        for kind, option, price, previous in pending:
             note = _extras_note(option)
             extra = {"note": note} if note else {}
+            if telegram_configured:
+                # A retry after a failed Telegram send reuses the earlier web alert.
+                extra["dedupe_key"] = f"trip:{watch.id}:{kind}"
             try:
                 if kind == "direct":
                     kwargs = self._direct_alert_kwargs(watch, option, price, direct_budget)
                     kwargs.update(extra)
-                    alerts.append(self.notifier.send_alert(**kwargs))
+                    alert = self.notifier.send_alert(**kwargs)
                 else:
                     kwargs = self._side_alert_kwargs(watch, option, price, side_budget, direct_price)
                     kwargs.update(extra)
-                    alerts.append(self.notifier.send_multimodal_alert(**kwargs))
+                    alert = self.notifier.send_multimodal_alert(**kwargs)
+                alerts.append(alert)
             except Exception as e:
                 logger.error(f"Error sending {kind} trip alert for {watch.id}: {e}")
+                continue
+            # Telegram is configured but the message did not go out: release the claim so the next
+            # scan retries at the same price. Web-only setups keep the claim (no repeated web alerts).
+            if self._telegram_failed(telegram_configured, alert):
+                logger.warning(f"Telegram send failed for {kind} trip alert of {watch.id}; will retry next scan")
+                self._release_trip_alert_claim(watch, kind, price, previous)
 
         with self._state_lock():
             if self.tracker:
@@ -598,8 +658,13 @@ class DaemonTracker:
         # Record the reading and claim the alert under the lock (so two scans cannot both
         # send it), but send it after releasing the lock: Telegram may take up to 10s.
         pending_alert = None
+        prev_alert_price = prev_alert_at = None
         with self._state_lock():
             watch.add_reading(current_price)
+
+            if current_price > watch.target_budget_try and getattr(watch, "last_alert_price", None) is not None:
+                # Re-arm: the price went over budget, so the next drop under it alerts again.
+                setattr(watch, "last_alert_price", None)
 
             if current_price <= watch.target_budget_try:
                 triggered = True
@@ -633,13 +698,22 @@ class DaemonTracker:
                         departure_date=dep_date,
                         times=cheapest.get("times", ""),
                     )
+                    prev_alert_price = last_alert_price
+                    prev_alert_at = getattr(watch, "last_alert_at", None)
                     setattr(watch, "last_alert_price", current_price)
                     setattr(watch, "last_alert_at", datetime.now(timezone.utc).isoformat())
                 else:
                     logger.info(f"Skipping duplicate alert for {watch.id} (already alerted at {last_alert_price} TL)")
 
         if pending_alert:
+            telegram_configured = self._telegram_configured()
+            if telegram_configured:
+                pending_alert["dedupe_key"] = f"watch:{watch.id}:flight:{dep_date}"
             alert_result = self.notifier.send_alert(**pending_alert)
+            if self._telegram_failed(telegram_configured, alert_result):
+                logger.warning(f"Telegram send failed for {watch.id}; will retry next scan")
+                self._release_watch_claim(watch, "last_alert_price", "last_alert_at",
+                                          current_price, prev_alert_price, prev_alert_at)
 
         # Check Multi-Modal opportunities if enabled for this watch
         if getattr(watch, "include_multimodal", True):
@@ -657,7 +731,14 @@ class DaemonTracker:
                     mm_price = float(best_mm["total_price_try"])
                     mm_savings = float(best_mm.get("savings_try", 0))
 
-                    if mm_price <= watch.target_budget_try or (mm_savings > 1000.0 and mm_price < current_price):
+                    mm_qualifies = mm_price <= watch.target_budget_try or (mm_savings > 1000.0 and mm_price < current_price)
+                    if not mm_qualifies:
+                        # Re-arm: a multimodal price seen outside the alert condition clears the last
+                        # multimodal alert, so the next qualifying price alerts again.
+                        with self._state_lock():
+                            if getattr(watch, "last_mm_alert_price", None) is not None:
+                                setattr(watch, "last_mm_alert_price", None)
+                    if mm_qualifies:
                         logger.info(
                             f"🚆 MultiModal Opportunity found for {watch.id}: {mm_price:,.0f} TL (Savings: {mm_savings:,.0f} TL)"
                         )
@@ -679,13 +760,15 @@ class DaemonTracker:
 
                         with self._state_lock():
                             last_mm_price = getattr(watch, "last_mm_alert_price", None)
+                            prev_mm_at = getattr(watch, "last_mm_alert_at", None)
                             should_notify_mm = (last_mm_price is None) or (mm_price < last_mm_price)
                             if should_notify_mm:
                                 setattr(watch, "last_mm_alert_price", mm_price)
                                 setattr(watch, "last_mm_alert_at", datetime.now(timezone.utc).isoformat())
 
                         if should_notify_mm:
-                            mm_alert = self.notifier.send_multimodal_alert(
+                            telegram_configured = self._telegram_configured()
+                            mm_kwargs = dict(
                                 origin=watch.origin,
                                 destination=watch.destination,
                                 multimodal_price=mm_price,
@@ -696,6 +779,13 @@ class DaemonTracker:
                                 departure_date=dep_date,
                                 route_id=best_mm.get("route_id", ""),
                             )
+                            if telegram_configured:
+                                mm_kwargs["dedupe_key"] = f"watch:{watch.id}:mm:{dep_date}"
+                            mm_alert = self.notifier.send_multimodal_alert(**mm_kwargs)
+                            if self._telegram_failed(telegram_configured, mm_alert):
+                                logger.warning(f"Telegram send failed for multimodal alert of {watch.id}; will retry next scan")
+                                self._release_watch_claim(watch, "last_mm_alert_price", "last_mm_alert_at",
+                                                          mm_price, last_mm_price, prev_mm_at)
                             alert_result = alert_result or mm_alert
                         else:
                             logger.info(f"Skipping duplicate multimodal alert for {watch.id} (already alerted at {last_mm_price} TL)")

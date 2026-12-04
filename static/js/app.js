@@ -69,6 +69,23 @@
       return /^https?:\/\//i.test(s) ? escapeHtml(s) : '#';
     }
 
+    /* Age of a price observation (ISO timestamp) as short text: "az önce", "5 dk önce", "3 sa önce", "2 gün önce".
+       An unreadable or future timestamp returns '' so the badge shows only the clock icon. */
+    function formatObservedAt(iso, nowMs) {
+      if (iso === null || iso === undefined || iso === '') return '';
+      const then = Date.parse(String(iso));
+      if (!Number.isFinite(then)) return '';
+      const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const mins = Math.floor((now - then) / 60000);
+      if (mins < 0) return '';
+      if (mins < 1) return 'az önce';
+      if (mins < 60) return `${mins} dk önce`;
+      const hours = Math.floor(mins / 60);
+      if (hours < 24) return `${hours} sa önce`;
+      return `${Math.floor(hours / 24)} gün önce`;
+    }
+    if (typeof window !== 'undefined') window.formatObservedAt = formatObservedAt;
+
     /* Value for an inline handler argument, e.g. onclick="fn(${jsArg(x)})".
        JSON-encodes for the JS context, then HTML-escapes for the attribute context. */
     function jsArg(v) {

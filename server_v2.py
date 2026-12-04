@@ -35,6 +35,7 @@ from travel_engine.providers.flixbus_provider import FlixBusProvider
 from travel_engine.providers.transitous_provider import TransitousProvider
 from travel_engine.providers.google_maps_transit_provider import GoogleMapsTransitProvider
 from travel_engine.providers.obilet_fares import ObiletFromPrices
+from travel_engine.providers.obilet_schedule import ObiletScheduleProvider
 from travel_engine.providers.trenitalia_provider import TrenitaliaProvider
 from travel_engine.providers.google_hotels_provider import GoogleHotelsProvider
 from travel_engine.multimodal_router import MultiModalRouter
@@ -265,6 +266,8 @@ rail_provider = RailBusProvider(
     timetable_provider=TransitousProvider(),
     timetable_maps_provider=GoogleMapsTransitProvider(),
     bus_from_price_provider=ObiletFromPrices(),
+    # obilet route-page schedules for TR/GR/BG pairs; no network until a matching ground search asks
+    obilet_schedule_provider=ObiletScheduleProvider(),
 )
 google_flights_provider = wrap_flight_provider(google_flights_provider)
 rail_provider = wrap_ground_provider(rail_provider)
@@ -771,6 +774,15 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
+        # Block cross-site API reads (<img src=".../api/trip-search?..."> on another site would start scraping).
+        # Requests without Origin / Sec-Fetch-Site (curl, Telegram, older browsers) still pass; static files too.
+        if path.startswith("/api/") and (
+            not self._origin_allowed()
+            or (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+        ):
+            self._send_json(403, {"status": "error", "message": "Bu kaynaktan gelen istek kabul edilmiyor."})
+            return
+
         if path == "/api/live-flights":
             query = urllib.parse.parse_qs(parsed.query)
             try:
@@ -1163,15 +1175,23 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                     target_budget = 0.0 if payload.get("trip") else 30000.0
                 else:
                     target_budget = float(raw_target)
+                    # NaN/Infinity would be stored and make GET /api/watches emit invalid JSON
+                    if not math.isfinite(target_budget) or target_budget < 0:
+                        raise ValueError("Hedef bütçe 0 veya daha büyük bir sayı olmalı.")
                 departure_date = payload.get("departure_date")
                 return_date = payload.get("return_date")
                 trip_type = payload.get("trip_type", "oneway")
                 current_price = float(payload.get("current_price")) if payload.get("current_price") else None
+                if current_price is not None and (not math.isfinite(current_price) or current_price < 0):
+                    raise ValueError("Güncel fiyat 0 veya daha büyük bir sayı olmalı.")
                 max_transfers = int(payload.get("max_transfers", 3))
                 departure_time_slot = payload.get("departure_time_slot", "all")
                 time_window_start = payload.get("time_window_start")
                 time_window_end = payload.get("time_window_end")
-                include_multimodal = bool(payload.get("include_multimodal", True))
+                # "false"/"0" strings must turn multimodal off (bool("false") is True); missing means on
+                include_multimodal = _flag_field(payload, "include_multimodal", "Çok modlu arama")
+                if include_multimodal is None:
+                    include_multimodal = True
 
                 # Optional trip rules; target_budget_try is then the side-route budget
                 trip_query = None
@@ -1346,12 +1366,14 @@ def _run_daemon_worker(
 
         # 1. 6-hour scan of active watches
         if current_ts - last_scan_time >= scan_interval:
+            # Set before scanning: a failing scan waits a full scan_interval instead of retrying every tick.
+            # The stored daemon:last_scan_at is still written only after a successful scan.
+            last_scan_time = current_ts
             try:
                 active_count = len([w for w in tr.watches.values() if w.active])
                 if active_count > 0:
                     logger.info("[DaemonWorker] Scanning %d active watches...", active_count)
                     dt.scan_all_watches()
-                last_scan_time = current_ts
                 if state_store is not None:
                     try:
                         with state_store.transaction() as conn:

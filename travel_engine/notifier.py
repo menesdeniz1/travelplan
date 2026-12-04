@@ -124,6 +124,49 @@ class AlertNotifier:
             and self.config.get("telegram_chat_id")
         )
 
+    def telegram_enabled(self) -> bool:
+        """True when Telegram notifications are switched on and a bot token + chat id are set."""
+        return self._telegram_enabled()
+
+    def _store_alert(self, alert: Dict[str, Any], dedupe_key: str) -> None:
+        """Save a new web alert, or reuse an earlier one whose Telegram send failed.
+
+        With a dedupe_key and Telegram on, an existing alert with the same key that was tried on
+        Telegram and not delivered is reused instead of writing a second web alert: it keeps its id
+        and read flag, and its content (price, texts, timestamp) is replaced with this alert's values
+        by _record_telegram_result. Delivered alerts are never reused. Without a dedupe_key this is
+        the plain save.
+        """
+        if dedupe_key:
+            alert["dedupe_key"] = dedupe_key
+            if self._telegram_enabled():
+                for existing in self.get_alerts():
+                    if (existing.get("dedupe_key") == dedupe_key and existing.get("telegram_attempted")
+                            and not existing.get("telegram_sent")):
+                        for field in ("id", "read"):
+                            if field in existing:
+                                alert[field] = existing[field]
+                        return
+        self._save_to_alerts_file(alert)
+
+    def _record_telegram_result(self, alert: Dict[str, Any], dedupe_key: str, sent: bool) -> None:
+        """Set telegram_sent; with a dedupe_key and Telegram on, also store the outcome on the web alert."""
+        alert["telegram_sent"] = sent
+        if dedupe_key and self._telegram_enabled():
+            alert["telegram_attempted"] = True
+            self._update_alert(alert)
+
+    def _update_alert(self, alert: Dict[str, Any]) -> None:
+        """Rewrite a stored alert in place (keeps its position in the list)."""
+        try:
+            with self._store.transaction() as conn:
+                conn.execute(
+                    "UPDATE alerts SET data = ? WHERE id = ?",
+                    (json.dumps(alert, ensure_ascii=False), str(alert.get("id") or "")),
+                )
+        except Exception as e:
+            print(f"[Notifier] Error updating alert in {self.db_path}: {e}")
+
     def _post_telegram(self, text: str, disable_preview: bool = True) -> Tuple[bool, str]:
         """Send an HTML-formatted message to the configured chat.
 
@@ -178,8 +221,13 @@ class AlertNotifier:
         departure_date: str = "",
         times: str = "",
         note: str = "",
+        dedupe_key: str = "",
     ) -> Dict[str, Any]:
-        """Trigger alert across all enabled notification channels."""
+        """Trigger alert across all enabled notification channels.
+
+        dedupe_key: optional; a retry with the same key after a failed Telegram send reuses the
+        earlier web alert instead of adding a second one (see _store_alert).
+        """
         saving = round(target_budget - current_price, 2)
         discount_pct = round((saving / target_budget) * 100, 1) if target_budget > 0 else 0
         now = datetime.now(timezone.utc)
@@ -204,14 +252,14 @@ class AlertNotifier:
         }
 
         # 1. Save to in-app alerts storage
-        self._save_to_alerts_file(alert_record)
+        self._store_alert(alert_record, dedupe_key)
 
         # 2. Send via Telegram Bot if configured
         telegram_status = False
         if self._telegram_enabled():
             telegram_status = self._send_telegram_message(alert_record)
 
-        alert_record["telegram_sent"] = telegram_status
+        self._record_telegram_result(alert_record, dedupe_key, telegram_status)
         return alert_record
 
     def send_multimodal_alert(
@@ -226,8 +274,12 @@ class AlertNotifier:
         departure_date: str = "",
         route_id: str = "",
         note: str = "",
+        dedupe_key: str = "",
     ) -> Dict[str, Any]:
-        """Trigger multi-modal hybrid route opportunity alert across all notification channels."""
+        """Trigger multi-modal hybrid route opportunity alert across all notification channels.
+
+        dedupe_key: optional; see send_alert.
+        """
         budget_saving = round(target_budget - multimodal_price, 2)
         alert_record = {
             "id": _new_alert_id("alert_mm_"),
@@ -247,7 +299,7 @@ class AlertNotifier:
             "note": note,
         }
 
-        self._save_to_alerts_file(alert_record)
+        self._store_alert(alert_record, dedupe_key)
 
         telegram_status = False
         if self._telegram_enabled():
@@ -274,7 +326,7 @@ class AlertNotifier:
             ok, _ = self._post_telegram(text)
             telegram_status = ok
 
-        alert_record["telegram_sent"] = telegram_status
+        self._record_telegram_result(alert_record, dedupe_key, telegram_status)
         return alert_record
 
     def _send_telegram_message(self, alert: Dict[str, Any]) -> bool:

@@ -94,12 +94,18 @@ def evaluate_scenario(
             margin_cap = best_known * 1.02
             hit = any(p <= margin_cap for p in top3_prices)
 
-        misses = getattr(fp, "replay_misses", 0) + getattr(gp, "replay_misses", 0)
+        # Kayıtta olmayan (kaçak) çağrı sayaçları. Varsayılan değer YOK: öznitelik adı
+        # yanlış yazılırsa AttributeError ile patlasın, sessizce 0 okunmasın.
+        flight_misses = fp.unrecorded_calls
+        ground_misses = gp.unrecorded_calls
+        misses = flight_misses + ground_misses
         return {
             "best_known": best_known,
             "budget_20_best": budget_20_best,
             "hit": hit,
             "misses": misses,
+            "flight_misses": flight_misses,
+            "ground_misses": ground_misses,
             "options_b40": len(options40),
             "options_b20": len(options20),
         }
@@ -169,6 +175,29 @@ def generate_baseline(out_path: str = BASELINE_PATH, golden_base: str = GOLDEN_D
 
 
 class GoldenRoutesTests(unittest.TestCase):
+    def _assert_misses_within_baseline(self, eval_res, baseline, total_key, scenarios_key):
+        """Kaçak (kayıtta olmayan) çağrı sayısı baseline'daki değeri aşmamalı.
+
+        Baseline'daki misses > 0 değerleri kasetlerin eksik olduğunu gösterir; yeniden
+        kayıt yapılana kadar en azından artmamaları kilitlenir.
+        """
+        self.assertIn(total_key, baseline, f"Baseline missing {total_key}")
+        base_scenarios = baseline.get(scenarios_key) or {}
+        for name, s in eval_res["scenarios"].items():
+            self.assertIn(name, base_scenarios, f"Baseline missing scenario {name} in {scenarios_key}")
+            base_misses = int(base_scenarios[name]["misses"])
+            self.assertLessEqual(
+                s["misses"],
+                base_misses,
+                f"{name}: replay misses {s['misses']} (flight={s['flight_misses']}, "
+                f"ground={s['ground_misses']}) exceed baseline {base_misses}",
+            )
+        self.assertLessEqual(
+            eval_res["total_misses"],
+            int(baseline[total_key]),
+            f"Total replay misses {eval_res['total_misses']} exceed baseline {baseline[total_key]}",
+        )
+
     def test_golden_routes_replay_matches_baseline(self):
         if not os.path.exists(BASELINE_PATH):
             self.fail(f"Baseline file missing: {BASELINE_PATH}. Generate with scripts/golden_record.py.")
@@ -185,7 +214,8 @@ class GoldenRoutesTests(unittest.TestCase):
         for name, s in eval_res["scenarios"].items():
             print(
                 f"  - {name}: hit={s['hit']}, best_known={s['best_known']}, "
-                f"b20_best={s['budget_20_best']}, misses={s['misses']}"
+                f"b20_best={s['budget_20_best']}, misses={s['misses']} "
+                f"(flight={s['flight_misses']}, ground={s['ground_misses']})"
             )
 
         self.assertGreaterEqual(
@@ -193,6 +223,7 @@ class GoldenRoutesTests(unittest.TestCase):
             base_score,
             f"Golden route score {score:.2f} fell below baseline {base_score:.2f}",
         )
+        self._assert_misses_within_baseline(eval_res, baseline, "total_misses", "scenarios")
 
     def test_golden_routes_with_memory_matches_baseline(self):
         if not os.path.exists(BASELINE_PATH):
@@ -213,13 +244,17 @@ class GoldenRoutesTests(unittest.TestCase):
         for name, s in eval_res["scenarios"].items():
             print(
                 f"  - {name}: hit={s['hit']}, best_known={s['best_known']}, "
-                f"b20_best={s['budget_20_best']}, misses={s['misses']}"
+                f"b20_best={s['budget_20_best']}, misses={s['misses']} "
+                f"(flight={s['flight_misses']}, ground={s['ground_misses']})"
             )
 
         self.assertGreaterEqual(
             score,
             base_score,
             f"Golden route with-memory score {score:.2f} fell below baseline {base_score:.2f}",
+        )
+        self._assert_misses_within_baseline(
+            eval_res, baseline, "total_misses_with_memory", "scenarios_with_memory"
         )
 
 
