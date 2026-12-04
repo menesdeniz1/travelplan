@@ -1,0 +1,61 @@
+# Ruff: lint only (this repo uses no formatter). Run `ruff check .`; CI runs it in the `lint` job.
+#
+# Rules: real error classes only.
+#   E9, F63, F7, F82  syntax errors, invalid comparisons/statements, undefined names (must stay at zero)
+#   F                 the rest of Pyflakes: unused imports/variables, redefinitions, ...
+#
+# Lint debt baseline: [lint.per-file-ignores] records the findings that existed when the rules were
+# introduced (unused imports F401, unused variables F841, one redefinition F811). No rule is switched off
+# globally, and a listed file still fails on every rule not listed for it. When you touch a listed file,
+# fix its findings and delete its line. Never add E9/F63/F7/F82 entries: fix the code instead.
+
+target-version = "py312"
+# Agent worktrees live under .claude/worktrees inside the main checkout; they are separate checkouts
+extend-exclude = [".claude"]
+
+[lint]
+select = ["E9", "F63", "F7", "F82", "F"]
+
+[lint.per-file-ignores]
+"scripts/golden_record.py" = ["F401"]
+"scripts/spikes/goo1_multi_airport.py" = ["F401"]
+"scripts/spikes/goo2_explore.py" = ["F401", "F841"]
+"tests/test_best_first.py" = ["F401"]
+"tests/test_browser_priority.py" = ["F401"]
+"tests/test_calendar_retention.py" = ["F401"]
+"tests/test_city_destination.py" = ["F401"]
+"tests/test_envfile.py" = ["F401"]
+"tests/test_flixbus_provider.py" = ["F401"]
+"tests/test_geo_clusters.py" = ["F401"]
+"tests/test_google_budget.py" = ["F401"]
+"tests/test_google_health.py" = ["F401"]
+"tests/test_ground_cache.py" = ["F401"]
+"tests/test_integration_route.py" = ["F401"]
+"tests/test_live_rail_provider.py" = ["F401"]
+"tests/test_near_miss.py" = ["F401", "F841"]
+"tests/test_near_miss_cap.py" = ["F401"]
+"tests/test_nightly_prefetch.py" = ["F841"]
+"tests/test_nights_display.py" = ["F401"]
+"tests/test_notifier.py" = ["F841"]
+"tests/test_obilet_schedule.py" = ["F401"]
+"tests/test_past_watches.py" = ["F841"]
+"tests/test_price_freshness.py" = ["F401"]
+"tests/test_route_engine_quality.py" = ["F401"]
+"tests/test_schengen_rule.py" = ["F401", "F811"]
+"tests/test_search_runs.py" = ["F401"]
+"tests/test_speed_features.py" = ["F401"]
+"tests/test_storage.py" = ["F401"]
+"tests/test_telegram_bot.py" = ["F401"]
+"tests/test_time_slots.py" = ["F401"]
+"tests/test_tour_explore.py" = ["F401"]
+"tests/test_transitous_provider.py" = ["F401"]
+"tests/test_vehicle_types.py" = ["F401"]
+"tests/test_via_country_ground.py" = ["F401"]
+"tests/test_via_on_date.py" = ["F401"]
+"tests/test_via_side_airports.py" = ["F401", "F841"]
+"tests/test_watch_real_prices.py" = ["F841"]
+"travel_engine/observations.py" = ["F401"]
+"travel_engine/price_history.py" = ["F401"]
+"travel_engine/providers/google_flights_provider.py" = ["F401"]
+"travel_engine/providers/google_maps_transit_provider.py" = ["F401"]
+"travel_engine/replay.py" = ["F401"]
