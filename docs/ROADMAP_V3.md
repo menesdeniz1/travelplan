@@ -12,7 +12,7 @@ Aralık 2026 kod tabanı incelemesinin sonucu. `ROADMAP_V2.md` "tek kullanıcı,
 | Takip ve Telegram | Çalışıyor; Faz 0'da uyarı kaybı senaryoları kapatıldı. Gidiş-dönüş klasik takip de çok modlu kombinasyonları karşılaştırıyor; gönderim istisnasında talep bırakılıyor. |
 | Sunucu | stdlib `http.server`, kimlik doğrulama yok, kazıma istek içinde senkron (1–3 dk). |
 | Arayüz | `static/js/app.js` tek dosya ~3800 satır; mobil kırılım, URL'de durum ve arama iptali yok. |
-| Test ve CI | ~2450 test ~1 dakikada geçiyor. CI her PR'da (yığın PR'lar dahil) çalışıyor: ruff lint (mevcut borç dosya bazında taban olarak kayıtlı), satır kapsamı kapısı (%88; ölçülen ~%90), headless Chromium'la tarayıcılı duman testi (`tests/test_browser_smoke.py`). Tip denetimi yok. |
+| Test ve CI | 2450 test ~1 dakikada geçiyor. CI her PR'da (yığın PR'lar dahil) çalışıyor: ruff lint (mevcut borç dosya bazında taban olarak kayıtlı), satır kapsamı kapısı (%88; ölçülen ~%90), headless Chromium'la tarayıcılı duman testi (`tests/test_browser_smoke.py`). Tip denetimi yok. |
 
 ## Faz 0 — Stabilizasyon (tamamlandı)
 
