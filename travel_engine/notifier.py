@@ -47,8 +47,10 @@ _MULTIMODAL_KIND_HINTS = {
                     "aktarma sürelerini kendiniz kontrol edin.",
     "via_separate": "Uçuşlar ayrı biletlerle satılır; biri gecikirse sonraki uçuş korunmaz, "
                     "aktarma sürelerini kendiniz kontrol edin.",
-    "side_route": "Uçuş ve kara yolu aşamaları ayrı ayrı biletlenir; havalimanı ile kara yolu "
-                  "arasındaki aktarma sürelerini kendiniz kontrol edin.",
+    # The engine calls every chain with a non-flight main stage "side_route": two rail stages with no
+    # flight count too, so this text must not claim a flight or an airport.
+    "side_route": "Aşamalar ayrı ayrı biletlenir; biri gecikirse sonraki korunmaz, "
+                  "aşamalar arasındaki aktarma sürelerini kendiniz kontrol edin.",
 }
 
 

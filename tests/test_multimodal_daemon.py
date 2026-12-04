@@ -224,7 +224,7 @@ class ClassicMultimodalAlertTests(_ClassicBase):
         with mock.patch.object(notifier, "_post_telegram", return_value=(True, "")) as post:
             daemon.scan_watch(watch)
         text = post.call_args[0][0]
-        self.assertIn("Uçuş ve kara yolu aşamaları ayrı ayrı biletlenir", text)
+        self.assertIn("Aşamalar ayrı ayrı biletlenir; biri gecikirse", text)
 
 
 def _real_notifier(tmpdir, telegram):

@@ -154,7 +154,7 @@ class TestTelegramHtmlFormatting(NotifierTestBase):
             "ground": "yalnızca kara yolu",
             "multi_flight": "Uçuşlar ayrı biletlerle satılır",
             "via_separate": "Uçuşlar ayrı biletlerle satılır",
-            "side_route": "Uçuş ve kara yolu aşamaları ayrı ayrı biletlenir",
+            "side_route": "Aşamalar ayrı ayrı biletlenir; biri gecikirse",
         }
         for kind, phrase in expected.items():
             with self.subTest(kind=kind):

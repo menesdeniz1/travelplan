@@ -91,6 +91,11 @@ class _E2EBase(unittest.TestCase):
         env_patch = mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""})
         env_patch.start()
         self.addCleanup(env_patch.stop)
+        # The real costs module asks fx for the EUR/TRY rate: fixed here, so the test makes no
+        # network request and its prices do not move with the live rate.
+        fx_patch = mock.patch("travel_engine.fx.get_eur_try_rate", return_value=(54.0, "test", False))
+        fx_patch.start()
+        self.addCleanup(fx_patch.stop)
         self.tmpdir = tempfile.mkdtemp(prefix="classic_e2e_")
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
         self.tracker = PriceTracker(storage_path=os.path.join(self.tmpdir, "watches.json"))
