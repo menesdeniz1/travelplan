@@ -33,6 +33,19 @@ from .helpers import _flight_card_price, _next_day, _real_only_violation, _suppo
 from .models import _BudgetStop, _Flight, _Place, _parse_flight
 
 
+class _QueueBlocks(list):
+    """A search queue made of ordered blocks: the items of all blocks, in block order.
+
+    run_plan sorts by known price bound only inside each block, so an order between blocks (every
+    connection airport gets its first destination endpoint before any gets its second) survives the sort.
+    A plain list is one block.
+    """
+
+    def __init__(self, blocks: Sequence[Sequence[Tuple[Any, Any, str]]]):
+        self.blocks: List[List[Tuple[Any, Any, str]]] = [list(block) for block in blocks if block]
+        super().__init__(item for block in self.blocks for item in block)
+
+
 class _PlanningMixin:
     """Flight search part of _Run (see travel_engine.route_engine.run). Holds no state of its own."""
 
@@ -258,6 +271,12 @@ class _PlanningMixin:
             result[orig_idx] = sorted_item
         return result
 
+    def order_queue(self, queue: List[Tuple[Any, Any, str]]) -> List[Tuple[Any, Any, str]]:
+        """order_by_known_bound of a queue; a _QueueBlocks queue is sorted block by block."""
+        if isinstance(queue, _QueueBlocks):
+            return [item for block in queue.blocks for item in self.order_by_known_bound(block)]
+        return self.order_by_known_bound(queue)
+
     def best_score(self) -> Optional[float]:
         """Lowest option score among the chains the flights found so far allow (None when there is none).
 
@@ -399,22 +418,25 @@ class _PlanningMixin:
     def run_plan(self, categories: List[Tuple[str, Optional[float], List[Tuple[Any, Any, str]]]],
                  next_day: bool) -> None:
         """Passes: capped, then uncapped, then next-day connections, then the LATE categories (extra near
-        airports, searched only with budget left after every other category)."""
-        categories = [(label, share, self.order_by_known_bound(queue)) for label, share, queue in categories]
+        airports, searched only with budget left after every other category).
+
+        Known price bounds reorder each queue (order_queue): a queue of blocks (_QueueBlocks) only inside each
+        block, so the endpoint order of a multi-airport destination is kept."""
+        categories = [(label, share, self.order_queue(queue)) for label, share, queue in categories]
         main = [c for c in categories if c[0] not in LATE_CATEGORIES]
         late = [c for c in categories if c[0] in LATE_CATEGORIES]
         try:
             self.run_categories(main, capped=True)
             self.run_categories(main, capped=False)
             if next_day:
-                self.run_categories([("next_day", None, self.order_by_known_bound(self.next_day_queue()))], capped=False)
+                self.run_categories([("next_day", None, self.order_queue(self.next_day_queue()))], capped=False)
             self.run_categories(late, capped=False)
         except _BudgetStop:
             self.exhausted = True
             self.warnings.append(BUDGET_WARNING)
             plan = list(main)
             if next_day:
-                plan.append(("next_day", None, self.order_by_known_bound(self.next_day_queue())))
+                plan.append(("next_day", None, self.order_queue(self.next_day_queue())))
             plan.extend(late)
             note = self.unsearched_note(plan)
             if note:
@@ -505,6 +527,8 @@ class _PlanningMixin:
         Inside one date the queue is round-robin over the destination endpoints: every connection airport
         (and far origin airport) gets its first endpoint before any gets its second, so a small budget is
         not spent on all ends of the first few airports. With a single endpoint the order is unchanged.
+        The queue is a _QueueBlocks with one block per (date, endpoint) when there are several endpoints, so
+        run_plan's known-bound sort keeps that order; with a single endpoint it is one block (sorted as a whole).
         """
         if self.via or self.max_stops < 1:
             return []
@@ -512,7 +536,7 @@ class _PlanningMixin:
         dest_reqs = [self.request(dest)] if dest.kind == "country" else self.endpoints(dest)
         dest_codes = set(dest.codes)
         connect = list(dict.fromkeys(list(self.hubs) + [ap.iata for ap, _, own in self.dest_side if not own]))
-        out: List[Tuple[Any, Any, str]] = []
+        blocks: List[List[Tuple[Any, Any, str]]] = []
         for date in self.dates:
             nxt = _next_day(date)
             if self.arrive_by is not None and self.arrive_by.date() < datetime.strptime(nxt, DATE_FMT).date():
@@ -523,8 +547,10 @@ class _PlanningMixin:
             # Overnight ground into a far origin candidate: its flights leave the next morning
             sources += [ap.iata for ap, _km in self.origin_far]
             for dest_req in dest_reqs:
-                out.extend(((code, code), dest_req, nxt) for code in sources)
-        return out
+                blocks.append([((code, code), dest_req, nxt) for code in sources])
+        if len(dest_reqs) <= 1:
+            blocks = [[item for block in blocks for item in block]]
+        return _QueueBlocks(blocks)
 
     def plan_auto(self) -> None:
         """Plan the searches for the automatic (non fixed-stop) mode. Policy: see the module docstring, step 2."""
@@ -564,6 +590,13 @@ class _PlanningMixin:
             if self.max_stops >= 3:
                 top = self.hubs[:3]
                 hub_pairs += [((h1, h1), (h2, h2)) for h1 in top for h2 in top if h1 != h2]
+            hub_queue: List[Tuple[Any, Any, str]] = self.round_robin(hub_pairs)
+            if len(d_ends) > 1:
+                # Several destination endpoints (a region such as Crete: HER, CHQ): hub -> every endpoint on the
+                # same day. Every hub gets its first endpoint (above) before any gets the next one, one block per
+                # endpoint, so a small budget is not spent on later endpoints and run_plan's sort keeps the order.
+                hub_queue = _QueueBlocks([hub_queue] + [
+                    self.round_robin([((hub, hub), end) for hub in self.hubs]) for end in d_ends[1:]])
             # Extra near airports (no flight volume gate): only with budget left after everything else.
             extra_pairs = self.side_pairs(
                 lambda a, oa, b, ob: not (oa and ob) and (oa or ob or self.max_stops >= 2),
@@ -575,7 +608,7 @@ class _PlanningMixin:
                 ("lcc_origin", BUDGET_SHARE_LCC_ORIGIN, self.round_robin(lcc_origin)),
                 ("side_pairs", BUDGET_SHARE_SIDE_PAIRS, self.round_robin(side_rest)),
                 ("far_side", BUDGET_SHARE_FAR_SIDE, self.round_robin(far_pairs)),
-                ("hub_chains", None, self.round_robin(hub_pairs)),
+                ("hub_chains", None, hub_queue),
                 ("side_extra", None, self.round_robin(extra_pairs)),
             ]
         self.run_plan(categories, next_day=self.max_stops >= 1)
