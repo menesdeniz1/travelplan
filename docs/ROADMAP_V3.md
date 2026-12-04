@@ -12,7 +12,7 @@ Aralık 2026 kod tabanı incelemesinin sonucu. `ROADMAP_V2.md` "tek kullanıcı,
 | Takip ve Telegram | Çalışıyor; Faz 0'da uyarı kaybı senaryoları kapatıldı. Gidiş-dönüş klasik takip de çok modlu kombinasyonları karşılaştırıyor; gönderim istisnasında talep bırakılıyor. |
 | Sunucu | stdlib `http.server`, kimlik doğrulama yok, kazıma istek içinde senkron (1–3 dk). |
 | Arayüz | `static/js/app.js` tek dosya ~3800 satır; mobil kırılım, URL'de durum ve arama iptali yok. |
-| Test ve CI | 2450 test ~1 dakikada geçiyor. CI her PR'da (yığın PR'lar dahil) çalışıyor: ruff lint (mevcut borç dosya bazında taban olarak kayıtlı), satır kapsamı kapısı (%88; ölçülen ~%90), headless Chromium'la tarayıcılı duman testi (`tests/test_browser_smoke.py`). Tip denetimi yok. |
+| Test ve CI | ~2490 test ~1 dakikada geçiyor. CI her PR'da (yığın PR'lar dahil) çalışıyor: ruff lint (taban ve istisna yok), satır kapsamı kapısı (%88; ölçülen ~%90), headless Chromium'la tarayıcılı duman testi (`tests/test_browser_smoke.py`). Tip denetimi yok. |
 
 ## Faz 0 — Stabilizasyon (tamamlandı)
 
@@ -30,7 +30,7 @@ Faz 0'dan kalan açıklar:
 3. ~~**Aktarmalı rotalarda bölge varışı.**~~ Kapatıldı: `next_day_queue` ertesi günkü ikinci uçuşu doğrudan kategoriyle aynı uçlarla (`endpoints`) arıyor; "Girit" için HER ve CHQ (`tests/test_next_day_region.py`).
 4. ~~**Uyarı tekilleştirme penceresi.**~~ Kapatıldı: bekleyen anahtarlar `meta` tablosunda tutuluyor (`alert_dedupe:<key>`, 30 gün), 50 kayıtlık pencereden bağımsız. Bilinen sonuç: Telegram bozuk kaldığı sürece aynı anahtarın yeni fiyat düşüşleri ayrı web kaydı olarak yazılmıyor.
 5. ~~`include_multimodal` sözleşmesi.~~ Kapatıldı: alan yoksa `true`; `true/false`, `"true"/"false"`, `"1"/"0"`, `1/0` kabul; diğer her değer (`null`, `""` dahil) 400. Diğer bayrak alanları (`cabin_bag`, `checked_bag`, `real_data_only`, `schengen_single_entry`) eski gevşek kuralda.
-6. ~~CI'da lint, kapsam ve tarayıcılı duman testi yok.~~ Kapatıldı (`.github/workflows/tests.yml`, `ruff.toml`). Kalan: lint borcu tabanı (74 bulgu, çoğu testlerde kullanılmayan import) zamanla eritilmeli; tip denetimi yok.
+6. ~~CI'da lint, kapsam ve tarayıcılı duman testi yok.~~ Kapatıldı (`.github/workflows/tests.yml`, `ruff.toml`). Lint borcu tabanı da eritildi. Kalan: tip denetimi yok.
 
 Düşük öncelikli bilinen sorunlar: statik tablolar sabit ₺; tam hizmet havayollarında bagaj "kesin 0 ₺" sayılıyor. (Eski motorun uçuş süresini saat dilimi farkını yok sayarak hesaplaması sorunu, motor Faz 1'de kaldırılınca kapandı; rota motoru süreleri UTC anlarından hesaplar.)
 
@@ -46,14 +46,14 @@ Yapılanlar:
 
 Faz 1'den kalan açıklar:
 1. **FlixBus sorgu adları canlıda doğrulanmadı.** Birleştirmeyle bazı yazımlar İngilizce ada çevrilip gönderiliyor (Firenze → Florence, Torino → Turin, Warszawa → Warsaw, Cracow → Krakow, Vitoria → Vitoria-Gasteiz, Cluj → Cluj-Napoca …). FlixBus'ın bu adları tanıdığı canlı çağrıyla denenmeli.
-2. ~~**Gidiş-dönüş klasik takipte çok modlu fırsat yok.**~~ Kapatıldı: `return_dates` ile planlanıyor; yalnız en az bir yönü yan yol olan ve tüm bilet fiyatları bilinen kombinasyonların toplamı karşılaştırılıyor. **Açık kalan:** kurallı gidiş-dönüş takipte yan yol bütçesi hâlâ direkt + direkt kombinasyonla ve bilet fiyatı eksik toplamla karşılaştırılabiliyor (aynı iki parametreyle kapatılır; sahibin kararı).
+2. ~~**Gidiş-dönüş takipte çok modlu fırsat.**~~ Kapatıldı: klasik ve kurallı gidiş-dönüş takipte yan yol fiyatı yalnız en az bir yönü yan yol olan ve tüm bilet fiyatları bilinen kombinasyonlardan geliyor; bu kombinasyon planlayıcıda ilk 10 / yön başına 30 kesmelerinden önce seçiliyor (`plan["roundtrip"]["cheapest_side_combo"]`). Eski kuralla yazılmış `side` uyarı kaydı bir kereliğine temizleniyor.
 3. ~~**Ertesi gün kuyruğu sırası.**~~ Kapatıldı: sıralama (tarih, uç) bloğu başına uygulanıyor.
-4. **Aynı gün hub → bölgenin ikinci havalimanı** artık aranıyor (kuyruğun sonunda; küçük bütçede ertesi gün kuyruğundan önce bütçe harcar). **Açık kalan:** `VIA_CITY_ENDS = 2` yüzünden Girit'in üçüncü havalimanı (JSH) aranmıyor; kalkış tarafında çok uçlu bölgede yalnız ilk uç (`o_ends[0]`) kullanılıyor; kara + hub zincirinde yalnız ilk aday deneniyor.
+4. **Çok uçlu bölgeler.** Aynı gün aktarmada bölgenin ikinci varış ucu, sonraki kalkış uçları ve üçüncü havalimanı (Girit: JSH, `CITY_TAIL_ENDS`) artık aranıyor (aktarma kuyruğunun sonunda; küçük bütçede ertesi gün kuyruğundan önce bütçe harcar). **Açık kalan:** (a) kara + aktarma zincirinde yalnız ilk yan aday deneniyor (`plan_auto` `first_o` / `first_d`); düzeltmesi tek havalimanlı aramaların kuyruğunu ve golden senaryolarını değiştirdiği için kasetler yeniden kaydedildikten sonra yapılmalı; (b) ülke kalkış/varışında aktarma merkezi listesi boş (ülke yerinin merkezi yok); (c) aktarmasız arama ve ertesi gün kuyruğu üçüncü havalimanını aramıyor.
 5. **Uyarı gönderimi istisna atarsa** talep artık bırakılıyor ve sonraki tarama yeniden deniyor. **Açık kalan:** iki ayrı süreç (sunucu + `daemon_tracker --loop`) aynı veritabanında son yazan kazanır; Faz 3'te (Postgres, iş kuyruğu) çözülür.
-6. ~~**Ölü kod.**~~ Silindi (`RailBusProvider` ve `LiveRailProvider` koridor yolu, replay sarmalayıcıları, `geo_clusters` eski yardımcıları). Kapsam kaybı: sağlık kaydının HTTP durum kodunu saklama / hatadan sonra "ok"a dönme davranışı `search` üzerinden yeniden sınanmalı.
+6. ~~**Ölü kod.**~~ Silindi; sağlık kaydı testleri `search` yolu üzerinden yeniden yazıldı.
 7. **Para modeli yarım:** arayüz ve Telegram hâlâ `*_try` okuyor; `cost_breakdown` kalemlerinin Money eşi yok; obilet "başlayan" fiyatının özgün birimi saklanmıyor. `*_try` alanları Faz 4'te (API v2) kaldırılabilir.
 8. `DaemonTracker`, `FlightProvider` sözleşmesinde olmayan `_build_google_url` çağırıyor. (`_country_of` ve Google aktarma şehri tablosu merkez tablolara bağlandı; merkez tabloların bilmediği adlar küçük yerel istisna listelerinde.)
-9. **`TransitousProvider`** taban URL'si modül sabiti ve eski `/api/v1/plan` ucunu kullanıyor (güncel `/api/v6/plan`; `maxTransfers` anlamı değişti). Kendi MOTIS kurulumu için `base_url` parametresi ve sürüm geçişi gerekir (Faz 2 kara yolu işinin ön koşulu).
+9. **`TransitousProvider`** taban URL'si artık ayarlanabilir (`base_url` parametresi, `TRAVELPLAN_TRANSITOUS_URL`). **Açık kalan:** eski `/api/v1/plan` ucunu kullanıyor (güncel `/api/v6/plan`; `maxTransfers` anlamı değişti); sürüm geçişi yanıt biçimi canlı doğrulanarak yapılmalı (Faz 2 kara yolu işinin ön koşulu).
 
 ## Sıradaki adımlar
 
@@ -65,7 +65,7 @@ Sıra önemlidir; her adım ayrı PR.
 4. **Faz 2 hazırlığı (sahibin onayıyla):** Fiyat/limitler sağlayıcı alan adlarından doğrulandı (`docs/FAZ2_VERI_KAYNAKLARI.md`; bazı değerler sayfa özetinden, sahip elle teyit etmeli). Kalan: Travelpayouts token ve Duffel test anahtarı al; golden kapısının ölçüsünü netleştir (4 senaryoyla "≥ %90" fiilen "4/4" demek; senaryo sayısı artırılmalı ya da kapı "taban skorundan düşük değil + N senaryoda eşit/ucuz fiyat" gibi yeniden tanımlanmalı).
 5. **Faz 2:** `FlightProvider` arayüzüne uyan `TravelpayoutsProvider` (önbellekli fiyatla aday eleme/takvim) ve `DuffelProvider` (yalnız seçili adayların canlı doğrulaması; rezervasyonsuz ayda ~1500 sorgu ≈ 75 motor araması, 10 istek/dk); kara yolu için `GroundSource` olarak kendi MOTIS kurulumu (Faz 1 açığı 9 önce). Her biri kasetle kaydedilip golden sette Google ile karşılaştırılır.
 6. **Faz 2 kapısı:** lisanslı kaynakla golden kapısı geçilirse B'ye (barındırılan ürün) geç; değilse A'da (self-hosted) kal.
-7. **Kod tarafında anahtar gerektirmeyen küçük işler:** Faz 1 açığı 2 (kurallı takip, karar sonrası), 4, 6 ve 9; lint borcunun eritilmesi.
+7. **Kasetler yenilendikten sonra:** Faz 1 açığı 4a (kara + aktarma zincirinde ek adaylar) ve 4b (ülke uçlarında aktarma merkezi).
 
 ## Ürün olmanın önündeki yapısal engeller
 
