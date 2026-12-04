@@ -17,11 +17,12 @@ Then open http://localhost:8085. The server listens on `127.0.0.1:8085` by defau
 **Run the tests:**
 
 ```bash
-pip install pytest
+pip install -r requirements.txt
 python -m pytest -q
+ruff check .
 ```
 
-The tests do not touch the network: providers are replaced with stubs or read captured fixtures under `tests/fixtures/`.
+The tests do not touch the network: providers are replaced with stubs or read captured fixtures under `tests/fixtures/`. The browser smoke test (`tests/test_browser_smoke.py`) is skipped when Chromium is not installed (`python -m playwright install chromium`); CI installs it, measures coverage and runs a separate lint job.
 
 **Limits:**
 
@@ -276,9 +277,12 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 
 ```bash
 python -m pytest -q
+ruff check .                                              # lint (kurallar ruff.toml)
+python -m pytest -q --cov=travel_engine --cov=server_v2   # kapsam (CI ubuntu işi gibi)
 ```
 
-- Resmi test komutu `pytest`'tir. CI (`.github/workflows/tests.yml`) Ubuntu ve Windows üzerinde Python 3.12 ile çalışır ve `requirements.txt` kurar (Playwright Python paketi dahil); Chromium indirilmez.
+- Resmi test komutu `pytest`'tir. CI (`.github/workflows/tests.yml`) her PR'da (yığın PR'lar dahil) ve `main`'e push'ta çalışır: ayrı bir `lint` işi (`ruff check .`), Ubuntu ve Windows üzerinde Python 3.12 ile testler. Ubuntu işi Chromium kurar, kapsamı ölçer (eşik `--cov-fail-under=88`, özet iş çıktısında, `coverage.xml` artifact olarak) ve tarayıcılı duman testinin atlanmasına izin vermez. Ayrıntı: `docs/ARCHITECTURE.md` §14.
+- **Tarayıcılı duman testi:** `tests/test_browser_smoke.py` gerçek sunucuyu kayıtlı sağlayıcı verisiyle açar ve arayüzde headless Chromium ile bir Gezi Planı araması yapar (konsol hatası olmamalı, sonuç kartları ve fiyat görünmeli). Chromium yoksa atlanır (`python -m playwright install chromium` ile kurulur); `TRAVELPLAN_REQUIRE_BROWSER=1` atlamayı hataya çevirir, `PLAYWRIGHT_CHROMIUM_EXECUTABLE` belirli bir Chromium ikilisini gösterir.
 - **Kayıtlı rota testleri:** `tests/golden/` altında dört senaryonun (Atina–Prag, İstanbul–Prag, Prag–İstanbul Selanik üzerinden, Londra–Viyana) kayıtlı canlı yanıtları vardır. `tests/test_golden_routes.py` bunları ağa çıkmadan tekrar oynatır ve 20 aramalık bütçeyle bulunan ilk üç seçenekten birinin, 40 aramalık bütçenin en iyisine %2 yakın olup olmadığını ölçer; sonuç `tests/golden/baseline.json` puanının altına düşerse test başarısız olur. Kayıtlar `scripts/golden_record.py` ile alınır. `scripts/bench_engine.py` motorun çevrimdışı hız ölçümüdür.
 - **Son çalıştırma (19 Ekim 2026):** `python -m pytest -q`: 2038 geçti (+388 alt test), 0 başarısız. `python -m unittest discover tests`: 1599 geçti, 0 başarısız.
 - Testler ağa çıkmaz: Google Flights, RegioJet, FlixBus ve kur çağrıları sahte (stub) yanıtlarla değiştirilir.

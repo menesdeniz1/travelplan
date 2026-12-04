@@ -3,10 +3,31 @@ name: tests
 on:
   push:
     branches: [main]
+  # Every pull request, including stacked PRs whose base is another feature branch
   pull_request:
-    branches: [main]
+
+# One run per PR (or per branch push): a newer commit cancels the run still going for an older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # Same ruff version range as requirements.txt, without the test dependencies
+      - name: Install ruff
+        run: pip install "$(grep -E '^ruff' requirements.txt)"
+
+      - name: Lint (ruff.toml)
+        run: ruff check --output-format=github .
+
   test:
     runs-on: ${{ matrix.os }}
     strategy:
@@ -23,5 +44,41 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # Ubuntu only: Chromium for tests/test_browser_smoke.py, which may not be skipped here
+      - name: Install Chromium for the browser smoke test
+        if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
+
+      - name: Run tests with coverage
+        if: runner.os == 'Linux'
+        env:
+          TRAVELPLAN_REQUIRE_BROWSER: "1"
+        # Regression gate: 2 points under the total measured when the gate was added (90.62% -> 88)
+        run: >-
+          python -m pytest -q
+          --cov=travel_engine --cov=server_v2
+          --cov-report=term --cov-report=xml
+          --cov-fail-under=88
+
+      - name: Coverage summary
+        if: runner.os == 'Linux' && always()
+        run: |
+          if [ -f .coverage ]; then
+            {
+              echo "## Coverage (travel_engine, server_v2)"
+              echo
+              python -m coverage report --format=markdown --precision=2
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage.xml
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: warn
+
       - name: Run tests
+        if: runner.os != 'Linux'
         run: python -m pytest -q

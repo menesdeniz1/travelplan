@@ -58,3 +58,7 @@ hotel_cache.db
 # Deploy copies of the database are never committed (copy them to the Mac by hand)
 deploy/*.db
 deploy/*.db-*
+
+# Coverage output
+.coverage
+coverage.xml
