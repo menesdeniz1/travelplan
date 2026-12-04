@@ -31,6 +31,7 @@ from datetime import datetime
 from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
 
 from travel_engine import fx
+from travel_engine.airports import CITY_NAMES, city_spellings, turkish_name
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -67,22 +68,23 @@ LIVE_CORRIDORS = frozenset({
     ("Budapest Kelenföld", "Praha hl.n."),
 })
 
-# Turkish names -> English names used in RegioJet's locations list. Zagreb and Graz are
-# not in that list (RegioJet does not serve them), so they are deliberately absent.
+# Cities RegioJet serves, by canonical name (airports.CITY_NAMES), and the name its locations list uses
+# where that differs. Zagreb and Graz are not in that list (RegioJet does not serve them), so they are
+# deliberately absent. Spellings ("Krakov", "Kraków") come from CITY_NAMES.
+_REGIOJET_CITIES: Tuple[str, ...] = (
+    "Vienna", "Prague", "Budapest", "Munich", "Warsaw", "Krakow", "Bratislava", "Brno", "Berlin",
+    "Dresden", "Linz", "Salzburg", "Košice",
+)
+_REGIOJET_NAMES: Dict[str, str] = {"Krakow": "Cracow"}
+
+
+def _regiojet_name(canonical: str) -> str:
+    return _REGIOJET_NAMES.get(canonical, canonical)
+
+
+# Derived: Turkish name (or the name itself when it has none) -> name in RegioJet's locations list.
 TURKISH_ALIASES: Dict[str, str] = {
-    "Viyana": "Vienna",
-    "Prag": "Prague",
-    "Budapeşte": "Budapest",
-    "Münih": "Munich",
-    "Varşova": "Warsaw",
-    "Krakov": "Cracow",
-    "Bratislava": "Bratislava",
-    "Brno": "Brno",
-    "Berlin": "Berlin",
-    "Dresden": "Dresden",
-    "Linz": "Linz",
-    "Salzburg": "Salzburg",
-    "Košice": "Košice",
+    (turkish_name(city) or city): _regiojet_name(city) for city in _REGIOJET_CITIES
 }
 
 CacheKey = Tuple[str, str, str]
@@ -222,6 +224,12 @@ class _LocationIndex:
             target = self.by_name.get(_fold(canonical))
             if target is not None:
                 self.by_name.setdefault(_fold(tr_name), target)
+        # Every other known spelling of a city in the list ("Praha", "Wien", "Warszawa").
+        for canonical in CITY_NAMES:
+            target = self.by_name.get(_fold(_regiojet_name(canonical)))
+            if target is not None:
+                for name in city_spellings(canonical):
+                    self.by_name.setdefault(_fold(name), target)
 
         # Full station names ("Vienna - Hbf") and station aliases always index.
         # A short name ("Kelenföld") indexes only when no other station shares it.

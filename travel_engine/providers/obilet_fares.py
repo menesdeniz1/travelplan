@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from travel_engine import fx
+from travel_engine.airports import city_spellings
 
 logger = logging.getLogger(__name__)
 
@@ -54,11 +55,12 @@ CITY_SLUGS: Dict[str, str] = {
     "edirne": "edirne", "denizli": "denizli", "malatya": "malatya", "sivas": "sivas",
     "nevsehir": "nevsehir", "kahramanmaras": "kahramanmaras", "mugla": "mugla", "aydin": "aydin",
     "balikesir": "balikesir", "afyonkarahisar": "afyonkarahisar",
-    # International: obilet uses the Turkish names ("Sofya" for Sofia, "Selanik" for Thessaloniki).
-    # Live-checked international slugs (T16)
-    "sofia": "sofya", "sofya": "sofya", "thessaloniki": "selanik", "selanik": "selanik",
-    "dedeagac": "dedeagac", "alexandroupoli": "dedeagac", "alexandroupolis": "dedeagac",
-    "filibe": "filibe", "plovdiv": "filibe",
+}
+
+# International: obilet uses the Turkish names ("Sofya" for Sofia, "Selanik" for Thessaloniki).
+# Live-checked international slugs (T16), by canonical city name (airports.CITY_NAMES).
+_INTERNATIONAL_SLUGS: Dict[str, str] = {
+    "Sofia": "sofya", "Thessaloniki": "selanik", "Alexandroupolis": "dedeagac", "Plovdiv": "filibe",
 }
 
 # Operator names that differ only by these words are the same operator ("Arda Tur New" = "ArdaTur").
@@ -79,6 +81,13 @@ def _fold(text: str) -> str:
     text = (text or "").replace("İ", "I").replace("ı", "i")
     decomposed = unicodedata.normalize("NFKD", text)
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).lower()
+
+
+# Every spelling of the international cities (from CITY_NAMES) -> their slug.
+for _city, _slug in _INTERNATIONAL_SLUGS.items():
+    for _name in city_spellings(_city):
+        CITY_SLUGS.setdefault(_fold(_name), _slug)
+del _city, _slug, _name
 
 
 def route_slug(place: str) -> Optional[str]:

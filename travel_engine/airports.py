@@ -24,7 +24,7 @@ import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 DATA_PATH = Path(__file__).resolve().parent / "data" / "airports.csv"
 EARTH_RADIUS_KM = 6371.0088
@@ -107,48 +107,201 @@ CITY_CODES: Dict[str, str] = {
     "MOW": "Moscow", "STO": "Stockholm",
 }
 
-# Turkish and other exonyms -> English municipality names (before normalisation).
-# Scope: Europe and Turkey (the data set is restricted to Europe and its neighbours).
-_CITY_ALIASES: Dict[str, str] = {
-    "İstanbul": "Istanbul",
-    "Atina": "Athens", "Athina": "Athens",
-    "Prag": "Prague", "Praha": "Prague",
-    "Viyana": "Vienna", "Wien": "Vienna",
-    "Münih": "Munich", "Muenchen": "Munich",
-    "Budapeşte": "Budapest",
-    "Selanik": "Thessaloniki", "Salonika": "Thessaloniki",
-    "Roma": "Rome",
-    "Milano": "Milan",
-    "Londra": "London",
-    "Moskova": "Moscow", "Moskva": "Moscow",
-    "Varşova": "Warsaw", "Varsova": "Warsaw", "Warszawa": "Warsaw",
-    "Brüksel": "Brussels", "Bruksel": "Brussels", "Bruxelles": "Brussels",
-    "Kopenhag": "Copenhagen", "København": "Copenhagen",
-    "Lizbon": "Lisbon", "Lisboa": "Lisbon",
-    "Venedik": "Venice", "Venezia": "Venice",
-    "Floransa": "Florence", "Firenze": "Florence",
-    "Napoli": "Naples",
-    "Cenevre": "Geneva", "Genève": "Geneva",
-    "Zürih": "Zurich", "Zürich": "Zurich",
-    "Belgrad": "Belgrade",
-    "Sofya": "Sofia",
-    "Bükreş": "Bucharest", "Bukres": "Bucharest",
-    "Tiflis": "Tbilisi",
-    "Bakü": "Baku",
-    "Kahire": "Cairo",
-    "Barselona": "Barcelona",
-    "Edinburg": "Edinburgh",
-    "Krakov": "Krakow", "Kraków": "Krakow", "Cracow": "Krakow",
-    "Saraybosna": "Sarajevo",
-    "Üsküp": "Skopje",
-    "Tiran": "Tirana",
+# ----- place names: the one dictionary of city spellings ----------------------------------------
+# Every module that turns a written city name into something else (AirportDB, GeoClusterRegistry,
+# Google Flights, tour exploration, RegioJet, FlixBus, Trenitalia, obilet) reads its spellings from
+# CITY_NAMES through canonical_city / city_spellings / turkish_name. Providers only keep their own
+# "canonical name -> the name this provider expects" exceptions (RegioJet "Cracow", Trenitalia "Milano").
+
+
+class CityNames(NamedTuple):
+    """Known names of one city, apart from its canonical (English) name."""
+
+    turkish: Optional[str]          # Turkish display name, when it differs from the canonical name
+    spellings: Tuple[str, ...]      # other spellings: local language, other languages, old forms
+
+
+def _n(turkish: Optional[str] = None, *spellings: str) -> CityNames:
+    return CityNames(turkish, tuple(spellings))
+
+
+# Canonical English city name -> Turkish name and other spellings. Matching ignores case, diacritics
+# and punctuation (``_norm``), so "Kraków" and "Krakow" are one spelling. A place that is only served
+# by another place's airport (Palma, Las Palmas, Fira, Asturias, Ercan) is its own entry, not a spelling. Scope: Europe and Turkey, plus
+# the few non-European cities whose Turkish name differs (Google Flights fallback). A spelling belongs
+# to one city only (checked by tests/test_place_names_unified.py).
+CITY_NAMES: Dict[str, CityNames] = {
+    "Istanbul": _n("İstanbul"),
+    "Ankara": _n(),
+    "Antalya": _n(),
+    "Izmir": _n("İzmir"),
+    "Bursa": _n(),
+    "Adana": _n(),
+    "Mersin": _n(),
+    "Hatay": _n(),
+    "Alanya": _n(),
+    "Athens": _n("Atina", "Athina"),
+    "Thessaloniki": _n("Selanik", "Salonika", "Solun"),
+    "Alexandroupolis": _n("Dedeağaç", "Alexandroupoli"),
+    "Prague": _n("Prag", "Praha"),
+    "Vienna": _n("Viyana", "Wien"),
+    "Munich": _n("Münih", "Muenchen", "München"),
+    "Budapest": _n("Budapeşte"),
+    "Bratislava": _n(),
+    "Berlin": _n(),
+    "Rome": _n("Roma"),
+    "Milan": _n("Milano"),
+    "Venice": _n("Venedik", "Venezia"),
+    "Florence": _n("Floransa", "Firenze"),
+    "Naples": _n("Napoli"),
+    "Turin": _n("Torino"),
+    "Genoa": _n("Cenova", "Ceneviz", "Genova"),
+    "Bologna": _n(),
+    "London": _n("Londra"),
+    "Edinburgh": _n("Edinburg"),
+    "Moscow": _n("Moskova", "Moskva"),
+    "Warsaw": _n("Varşova", "Warszawa", "Warschau"),
+    "Krakow": _n("Krakov", "Kraków", "Cracow", "Krakau"),
+    "Katowice": _n("Katoviçe", "Katovice"),
+    "Wroclaw": _n("Wrocław"),
+    "Brussels": _n("Brüksel", "Bruxelles"),
+    "Copenhagen": _n("Kopenhag", "København"),
+    "Lisbon": _n("Lizbon", "Lisboa"),
+    "Geneva": _n("Cenevre", "Genève", "Genf"),
+    "Zurich": _n("Zürih", "Zürich"),
+    "Belgrade": _n("Belgrad", "Beograd"),
+    "Sofia": _n("Sofya", "Sofija"),
+    "Plovdiv": _n("Filibe"),
+    "Bucharest": _n("Bükreş"),
+    "Zagreb": _n(),
+    "Ljubljana": _n(),
+    "Sarajevo": _n("Saraybosna"),
+    "Skopje": _n("Üsküp"),
+    "Tirana": _n("Tiran"),
+    "Pristina": _n("Priştine"),
+    "Chisinau": _n("Kişinev"),
+    "Tbilisi": _n("Tiflis"),
+    "Baku": _n("Bakü"),
+    "Cairo": _n("Kahire"),
+    "Giza": _n("Gize"),
+    "Marrakesh": _n("Marakeş", "Marrakech"),
+    "Casablanca": _n("Kazablanka"),
+    "Barcelona": _n("Barselona"),
+    "Frankfurt": _n(),
+    "Leipzig": _n(),
+    "Graz": _n(),
+    "Cologne": _n("Kolonya", "Köln"),
+    "Basel": _n(None, "Bâle"),
+    "Ostrava": _n(),
+    "Banja Luka": _n(),
+    "Tuzla": _n(),
+    "Bergamo": _n(),
+    "Verona": _n(),
+    "Lamezia": _n(),
+    "Karlsruhe": _n(),
+    "Baden-Baden": _n(),
+    "Münster": _n(),
+    "Osnabrück": _n(),
+    "Rzeszów": _n(),
+    "Modlin": _n(),
+    "Torp": _n(),
+    "Chania": _n("Hanya"),
+    "Corfu": _n("Korfu", "Kerkira"),
+    "Murcia": _n(),
+    "Ercan": _n(),
+    "Nicosia": _n("Lefkoşa"),
+    "Lille": _n(),
+    "Marseille": _n(),
+    "Montpellier": _n(),
+    "Toulouse": _n(),
+    "Brescia": _n(),
+    "Ancona": _n(),
+    "Trieste": _n(),
+    "Tampere": _n(),
+    "Västerås": _n(),
+    "Vitoria-Gasteiz": _n(None, "Vitoria"),
+    "Jerez": _n(),
+    "Trapani": _n(),
+    "Crotone": _n(),
+    "Lyon": _n(),
+    "Kos": _n("İstanköy"),
+    "Santorini": _n("Santorin", "Thira"),
+    "Fira": _n(),
+    "Mallorca": _n("Mayorka", "Majorca"),
+    "Palma": _n(),
+    "Rhodes": _n("Rodos"),
+    "Mykonos": _n("Mikonos"),
+    "Zakynthos": _n("Zakintos", "Zante"),
+    "Ibiza": _n(None, "Eivissa"),
+    "Karpathos": _n("Kerpe"),
+    "Chios": _n("Sakız", "Sakız Adası"),
+    "Samos": _n("Sisam", "Sisam Adası"),
+    "Kefalonia": _n("Kefalonya", "Cephalonia"),
+    "Lesbos": _n("Midilli"),
+    "Lanzarote": _n(),
+    "Fuerteventura": _n(),
+    "Gran Canaria": _n(),
+    "Las Palmas": _n(),
+    "La Palma": _n(),
+    "El Hierro": _n(),
+    "Menorca": _n("Minorka"),
+    "Madeira": _n(),
+    "Pico": _n(),
+    "Brač": _n(),
+    "Elba": _n(),
+    "Alderney": _n(),
+    "Guernsey": _n(),
+    "Djerba": _n("Cerbe"),
+    "Larnaca": _n("Larnaka"),
+    "Paphos": _n("Baf"),
+    "Newcastle": _n(),
+    "Kerry": _n(),
+    "Knock": _n(),
+    "Cluj-Napoca": _n(None, "Cluj"),
+    "Constanța": _n("Köstence"),
+    "Baia Mare": _n(),
+    "Târgu Mureș": _n(),
+    "Liège": _n(),
+    "Ostend": _n(),
+    "Lugano": _n(),
+    "Olsztyn": _n(),
+    "San Sebastián": _n(None, "Donostia"),
+    "A Coruña": _n(None, "La Coruña"),
+    "León": _n(),
+    "Oviedo": _n(),
+    "Asturias": _n(),
+    "Castellón": _n(),
+    "Nîmes": _n(),
+    "Perpignan": _n(),
+    "Pau": _n(),
+    "Rennes": _n(),
+    "Toulon": _n(),
+    "Paderborn": _n(),
+    "Kassel": _n(),
+    "Klagenfurt": _n(),
+    "Kuopio": _n(),
+    "Oulu": _n(),
+    "Jyväskylä": _n(),
+    "Sundsvall": _n(),
+    "Hévíz": _n(),
+    "Kutaisi": _n(),
+    # Outside Europe: only for the Google Flights fallback (CITY_MAP), which knows them by Turkish name.
+    "Singapore": _n("Singapur"),
+    "Seoul": _n("Seul"),
+    "Beijing": _n("Pekin"),
+}
+
+# airports.csv municipality of the airport that serves a place, where it differs from the place name
+# (e.g. Frankfurt -> "Frankfurt am Main", İzmir -> "Gaziemir"). A key is a canonical name (then every
+# spelling of the city uses it) or one spelling (then only that spelling does: "Torino" names the city's
+# airport, but "Turin" keeps finding the METRO_GROUPS entry; "Lefkoşa" means Ercan, "Nicosia" does not).
+_AIRPORT_MUNICIPALITY: Dict[str, str] = {
+    "Izmir": "Gaziemir",
     "Frankfurt": "Frankfurt am Main",
     "Leipzig": "Schkeuditz",
     "Graz": "Feldkirchen bei Graz",
-    "Cologne": "Köln (Cologne)", "Kolonya": "Köln (Cologne)", "Köln": "Köln (Cologne)",
-    "Basel": "Bâle / Mulhouse", "Bâle": "Bâle / Mulhouse", "Bale": "Bâle / Mulhouse",
-    "İzmir": "Gaziemir", "Izmir": "Gaziemir",
-    # T14: Ostrava and European / Turkish airports unresolved by city name
+    "Cologne": "Köln (Cologne)",
+    "Basel": "Bâle / Mulhouse",
     "Ostrava": "Mošnov",
     "Banja Luka": "Mahovljani",
     "Tuzla": "Dubrave Gornje",
@@ -161,21 +314,15 @@ _CITY_ALIASES: Dict[str, str] = {
     "Karlsruhe": "Rheinmünster",
     "Baden-Baden": "Rheinmünster",
     "Münster": "Greven",
-    "Munster": "Greven",
     "Osnabrück": "Greven",
-    "Osnabruck": "Greven",
     "Rzeszów": "Jasionka",
-    "Rzeszow": "Jasionka",
     "Modlin": "Nowy Dwór Mazowiecki",
     "Torp": "Sandefjord(Torp)",
     "Chania": "Souda",
-    "Hanya": "Souda",
     "Corfu": "Kerkyra (Corfu)",
-    "Korfu": "Kerkyra (Corfu)",
     "Murcia": "Corvera",
     "Ercan": "Tymbou (Kirklar)",
     "Lefkoşa": "Tymbou (Kirklar)",
-    "Lefkosa": "Tymbou (Kirklar)",
     "Lille": "Lesquin",
     "Marseille": "Marignane",
     "Montpellier": "Montpellier/Méditerranée",
@@ -185,62 +332,50 @@ _CITY_ALIASES: Dict[str, str] = {
     "Trieste": "Ronchi dei Legionari/Trieste",
     "Tampere": "Tampere / Pirkkala",
     "Västerås": "Stockholm / Västerås",
-    "Vasteras": "Stockholm / Västerås",
-    "Vitoria": "Alava",
     "Vitoria-Gasteiz": "Alava",
     "Jerez": "Jerez de la Frontera",
     "Trapani": "Trapani (TP)",
     "Crotone": "Isola di Capo Rizzuto (KR)",
-    # Faz 0: popular destinations whose airport municipality is an island, a district or a
-    # neighbouring town (each alias names the single airport serving the place).
     "Lyon": "Colombier-Saugnieu",
-    "Kos": "Kos Island", "İstanköy": "Kos Island",
-    "Santorini": "Santorini Island", "Santorin": "Santorini Island",
-    "Thira": "Santorini Island", "Fira": "Santorini Island",
-    "Mallorca": "Palma de Mallorca", "Majorca": "Palma de Mallorca",
-    "Mayorka": "Palma de Mallorca", "Palma": "Palma de Mallorca",
+    "Kos": "Kos Island",
+    "Santorini": "Santorini Island",
+    "Fira": "Santorini Island",
+    "Mallorca": "Palma de Mallorca",
+    "Palma": "Palma de Mallorca",
     "Alanya": "Gazipaşa",
-    "Rodos": "Rhodes",
-    "Mikonos": "Mykonos",
-    "Zakintos": "Zakynthos", "Zante": "Zakynthos",
-    "Eivissa": "Ibiza",
-    "Kerkira": "Kerkyra (Corfu)",
-    "Karpathos": "Karpathos Island", "Kerpe": "Karpathos Island",
-    "Chios": "Chios Island", "Sakız": "Chios Island", "Sakız Adası": "Chios Island",
-    "Samos": "Samos Island", "Sisam": "Samos Island", "Sisam Adası": "Samos Island",
-    "Kefalonia": "Kefallinia Island", "Kefalonya": "Kefallinia Island",
-    "Cephalonia": "Kefallinia Island",
-    "Lesbos": "Mytilene", "Midilli": "Mytilene",
+    "Karpathos": "Karpathos Island",
+    "Chios": "Chios Island",
+    "Samos": "Samos Island",
+    "Kefalonia": "Kefallinia Island",
+    "Lesbos": "Mytilene",
     "Lanzarote": "San Bartolomé",
     "Fuerteventura": "El Matorral",
-    "Gran Canaria": "Gran Canaria Island", "Las Palmas": "Gran Canaria Island",
+    "Gran Canaria": "Gran Canaria Island",
+    "Las Palmas": "Gran Canaria Island",
     "La Palma": "La Palma Island",
     "El Hierro": "El Hierro Island",
-    "Menorca": "Mahón", "Minorka": "Mahón",
+    "Menorca": "Mahón",
     "Madeira": "Funchal",
     "Pico": "Pico Island",
-    "Brač": "Gornji Humac", "Brac": "Gornji Humac",
+    "Brač": "Gornji Humac",
     "Elba": "Campo nell'Elba",
     "Alderney": "Saint Anne",
     "Guernsey": "Saint Peter Port",
-    "Djerba": "Mellita", "Cerbe": "Mellita",
-    "Larnaka": "Larnaca",
-    "Baf": "Paphos",
+    "Djerba": "Mellita",
     "Newcastle": "Newcastle upon Tyne",
     "Kerry": "Farranfore",
     "Knock": "Charlestown",
-    "Cluj": "Cluj-Napoca",
-    "Köstence": "Constanța",
     "Baia Mare": "Tăuții-Măgherăuș",
-    "Târgu Mureș": "Recea", "Targu Mures": "Recea",
-    "Liège": "Grâce-Hollogne", "Liege": "Grâce-Hollogne",
+    "Târgu Mureș": "Recea",
+    "Liège": "Grâce-Hollogne",
     "Ostend": "Oostende",
     "Lugano": "Agno",
     "Olsztyn": "Szymany",
-    "San Sebastián": "Hondarribia", "San Sebastian": "Hondarribia", "Donostia": "Hondarribia",
-    "A Coruña": "Culleredo", "La Coruña": "Culleredo",
+    "San Sebastián": "Hondarribia",
+    "A Coruña": "Culleredo",
     "León": "La Virgen del Camino",
-    "Oviedo": "Ranón", "Asturias": "Ranón",
+    "Oviedo": "Ranón",
+    "Asturias": "Ranón",
     "Castellón": "Castellón de la Plana",
     "Nîmes": "Nîmes/Garons",
     "Perpignan": "Perpignan/Rivesaltes",
@@ -257,18 +392,101 @@ _CITY_ALIASES: Dict[str, str] = {
     "Hévíz": "Sármellék",
     "Kutaisi": "Kopitnari",
     "Hatay": "Antakya",
-    "Adana": "Tarsus", "Mersin": "Tarsus",
-    "Marrakech": "Marrakesh", "Marakeş": "Marrakesh",
-    "Kazablanka": "Casablanca",
-    "Giza": "Al Jiza", "Gize": "Al Jiza",
-    "Pristina": "Prishtina", "Priştine": "Prishtina",
-    "Kişinev": "Chişinău",
+    "Adana": "Tarsus",
+    "Mersin": "Tarsus",
+    "Giza": "Al Jiza",
+    "Pristina": "Prishtina",
 }
+
+
+def city_spellings(canonical: str) -> Tuple[str, ...]:
+    """Every known name of a city: canonical name, Turkish name, other spellings. () when unknown."""
+    entry = CITY_NAMES.get(canonical)
+    if entry is None:
+        return ()
+    names = [canonical]
+    if entry.turkish:
+        names.append(entry.turkish)
+    names.extend(entry.spellings)
+    return tuple(dict.fromkeys(names))
+
+
+def _spelling_key(text: Optional[str]) -> str:
+    """Like _norm, but folds upper-case letters NFKD cannot decompose too ("WROCŁAW" -> "wroclaw")."""
+    return _norm((text or "").casefold())
+
+
+def _build_spelling_index() -> Dict[str, str]:
+    index: Dict[str, str] = {}
+    for canonical in CITY_NAMES:
+        for name in city_spellings(canonical):
+            key = _spelling_key(name)
+            if index.setdefault(key, canonical) != canonical:
+                raise ValueError(f"spelling {name!r} names both {index[key]!r} and {canonical!r}")
+    return index
+
+
+_SPELLING_INDEX: Dict[str, str] = _build_spelling_index()
+
+
+def canonical_city(name: Optional[str]) -> Optional[str]:
+    """Canonical (English) name of a city from any known spelling, ignoring case and diacritics.
+
+    "Viyana", "Wien", "VIENNA" -> "Vienna". None when the name is not in CITY_NAMES.
+    """
+    return _SPELLING_INDEX.get(_spelling_key(name))
+
+
+def turkish_name(name: Optional[str]) -> Optional[str]:
+    """Turkish display name of a city given by any spelling ("Vienna" -> "Viyana").
+
+    The canonical name when the city has no Turkish name of its own ("Berlin"); None for an unknown city.
+    """
+    canonical = canonical_city(name)
+    if canonical is None:
+        return None
+    return CITY_NAMES[canonical].turkish or canonical
+
+
+def provider_name(place: str, names: Dict[str, str]) -> str:
+    """The name to send to a provider for a written place name.
+
+    ``names`` holds the provider's exceptions (canonical name -> the provider's name for the city); other
+    cities go by their canonical name. A place that is not in CITY_NAMES, or that is already the provider's
+    name apart from case and diacritics (and is not some other listed spelling, as "Kraków" is), is
+    returned as written: "Münih" -> "Munich", "frankfurt" -> "frankfurt", "Kraków" -> "Krakow".
+    """
+    city = canonical_city(place)
+    if city is None:
+        return place
+    name = names.get(city, city)
+    key = _spelling_key(place)
+    if key == _spelling_key(name) and all(
+        spelling == name for spelling in city_spellings(city) if _spelling_key(spelling) == key
+    ):
+        return place
+    return name
+
+
+def _derive_city_aliases() -> Dict[str, str]:
+    """Spelling -> airports.csv municipality name, for every spelling that is not itself that name."""
+    aliases: Dict[str, str] = {}
+    for canonical in CITY_NAMES:
+        default = _AIRPORT_MUNICIPALITY.get(canonical, canonical)
+        for name in city_spellings(canonical):
+            target = _AIRPORT_MUNICIPALITY.get(name, default)
+            if target != name:
+                aliases[name] = target
+    return aliases
+
+
+# Derived: spelling -> English municipality name (before normalisation), as AirportDB looks it up.
+_CITY_ALIASES: Dict[str, str] = _derive_city_aliases()
 
 # Country names (Turkish and English) -> ISO 3166-1 alpha-2.
 _COUNTRY_NAMES: Dict[str, Tuple[str, ...]] = {
-    "GR": ("Greece", "Yunanistan", "Ellada"),
-    "TR": ("Turkey", "Türkiye", "Turkiye"),
+    "GR": ("Greece", "Yunanistan", "Ellada", "Hellas"),
+    "TR": ("Turkey", "Türkiye", "Turkiye", "Türkiye Cumhuriyeti"),
     "CZ": ("Czechia", "Czech Republic", "Çekya", "Çek Cumhuriyeti"),
     "AT": ("Austria", "Avusturya"),
     "SK": ("Slovakia", "Slovakya"),
@@ -347,6 +565,11 @@ _CITY_ALIAS_KEYS: Dict[str, str] = {_norm(k): _norm(v) for k, v in _CITY_ALIASES
 _COUNTRY_ALIAS_KEYS: Dict[str, str] = {
     _norm(name): iso for iso, names in _COUNTRY_NAMES.items() for name in names
 }
+
+
+def country_names(iso2: str) -> Tuple[str, ...]:
+    """Known names (English, Turkish, local) of a country by ISO 3166-1 alpha-2 code; () when unknown."""
+    return _COUNTRY_NAMES.get((iso2 or "").strip().upper(), ())
 
 
 CITY_CENTRES_PATH = Path(__file__).resolve().parent / "data" / "city_centres.csv"
