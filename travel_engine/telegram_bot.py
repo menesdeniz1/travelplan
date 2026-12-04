@@ -29,6 +29,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from travel_engine.providers.base import FlightProvider
+from travel_engine.route_engine.constants import BUDGET_NOTE_PREFIX, BUDGET_WARNING
 from travel_engine.tour_explore import format_nights_line
 from travel_engine.trip_planner import ENGINE_MAX_RESULTS
 
@@ -979,6 +980,20 @@ def format_results(
     ]
     result = result if isinstance(result, dict) else {}
 
+    # Engine warnings (failed searches, unknown airports, Google blocking...) and an exhausted search
+    # budget: without them a real error would read as "no flights". Empty when there is nothing to say.
+    # The engine's own budget warning is dropped (the budget line below says it once) and its
+    # "not searched because of the budget" note goes last, so they do not use up the three places
+    # that failures and blocks need.
+    engine_warnings = [str(w) for w in (result.get("warnings") or []) if str(w) != BUDGET_WARNING]
+    engine_warnings.sort(key=lambda w: w.startswith(BUDGET_NOTE_PREFIX))
+    notice_lines: List[str] = [f"⚠️ {_e(w, 200)}" for w in engine_warnings[:3]]
+    if result.get("budget_exhausted"):
+        notice_lines.append(
+            "⚠️ Arama bütçesi doldu; daha fazla aday olabilir. Daha derin arama için "
+            "<code>/gezi</code> komutunu <code>bütçe 40</code> ile kullanın."
+        )
+
     # Cheapest direct option
     direct = result.get("cheapest_direct_priced") or result.get("cheapest_direct")
     direct_price: Optional[float] = None
@@ -1000,7 +1015,8 @@ def format_results(
         lines.append("🚆 <b>Yan rota önerileri</b>")
         lines.append("")
         shown = 0
-        footer_len = 200  # room for the note and the "more routes" line
+        # room for the note, the "more routes" line and the warnings
+        footer_len = 200 + sum(len(l) + 1 for l in notice_lines)
         body_len = sum(len(l) + 1 for l in lines)
         cut_by_length = False
         for option in routes[: max(0, limit)]:
@@ -1016,6 +1032,10 @@ def format_results(
         if remaining > 0:
             # "(mesaj kısaltıldı)" only when the length guard cut the list, not the display limit
             lines.append(f"… {remaining} rota daha" + (" (mesaj kısaltıldı)" if cut_by_length else ""))
+
+    if notice_lines:
+        lines.append("")
+        lines.extend(notice_lines)
 
     lines.append("")
     lines.append(

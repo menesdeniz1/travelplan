@@ -118,6 +118,28 @@ class TestTelegramHtmlFormatting(NotifierTestBase):
         self.assertEqual(stored[0]["id"], record["id"])
 
     @patch("urllib.request.urlopen")
+    def test_ground_only_multimodal_alert_does_not_claim_airport_and_train(self, mock_urlopen):
+        mock_urlopen.return_value = _ok_response()
+        n = self.make_notifier(telegram=True)
+
+        n.send_multimodal_alert(
+            origin="Milano",
+            destination="Zürich",
+            multimodal_price=900,
+            target_budget=1500,
+            savings_vs_direct=0,
+            journey_duration_str="4 sa",
+            segments_summary="  🚌 FlixBus Milano → Zürich 08:00–12:00",
+            departure_date="2026-12-01",
+        )
+
+        text = _sent_payload(mock_urlopen)["text"]
+        self.assertNotIn("birleştirildi", text)
+        self.assertNotIn("havalimanı", text)
+        self.assertNotIn("tren", text.lower())
+        self.assertIn("Aşamalar ayrı ayrı biletlenebilir", text)
+
+    @patch("urllib.request.urlopen")
     def test_test_telegram_connection_sends_html(self, mock_urlopen):
         mock_urlopen.return_value = _ok_response()
         n = self.make_notifier(telegram=True)

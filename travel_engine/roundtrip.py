@@ -200,6 +200,43 @@ def _label(option: Dict[str, Any]) -> str:
     return KIND_LABELS.get(kind, kind or "Bilinmeyen")
 
 
+def _pair_gap(out: _Side, ret: _Side, min_stay: timedelta,
+              max_stay: Optional[timedelta]) -> Optional[timedelta]:
+    """The stay between out and ret, or None when the pair is not valid (stay rules, time order)."""
+    if out.arrive_utc is not None and ret.depart_utc is not None:
+        gap = ret.depart_utc - out.arrive_utc
+    elif out.arrive is not None and ret.depart is not None:
+        try:
+            gap = ret.depart - out.arrive
+        except TypeError:  # mixed naive and aware local strings
+            return None
+    else:
+        return None
+    if gap < min_stay:
+        return None
+    if max_stay is not None and gap > max_stay:
+        return None
+    return gap
+
+
+def _pair_label(out: _Side, ret: _Side) -> str:
+    return f"Gidiş: {_label(out.option)} + Dönüş: {_label(ret.option)}"
+
+
+def _make_combo(out: _Side, ret: _Side, gap: timedelta) -> Dict[str, Any]:
+    combo = {
+        "outbound": out.option,
+        "return": ret.option,
+        "total_try": round(out.price + ret.price, 2),
+        "stay_hours": round(gap.total_seconds() / 3600.0, 2),
+        "score": round(out.score + ret.score, 2),
+        "label": _pair_label(out, ret),
+        "badges": [],
+    }
+    add_try_money(combo, "total_try")
+    return combo
+
+
 def _all_pairs(
     outbound_options: List[Dict[str, Any]],
     return_options: List[Dict[str, Any]],
@@ -222,34 +259,13 @@ def _all_pairs(
     pairs: List[Tuple[Tuple, Dict[str, Any]]] = []
     for out in outs:
         for ret in rets:
-            if out.arrive_utc is not None and ret.depart_utc is not None:
-                gap = ret.depart_utc - out.arrive_utc
-            elif out.arrive is not None and ret.depart is not None:
-                try:
-                    gap = ret.depart - out.arrive
-                except TypeError:  # mixed naive and aware local strings
-                    continue
-            else:
+            gap = _pair_gap(out, ret, min_stay, max_stay)
+            if gap is None:
                 continue
-            if gap < min_stay:
-                continue
-            if max_stay is not None and gap > max_stay:
-                continue
-            total = round(out.price + ret.price, 2)
-            stay_hours = round(gap.total_seconds() / 3600.0, 2)
-            score = round(out.score + ret.score, 2)
-            combo = {
-                "outbound": out.option,
-                "return": ret.option,
-                "total_try": total,
-                "stay_hours": stay_hours,
-                "score": score,
-                "label": f"Gidiş: {_label(out.option)} + Dönüş: {_label(ret.option)}",
-                "badges": [],
-            }
-            add_try_money(combo, "total_try")
+            combo = _make_combo(out, ret, gap)
             travel = out.duration_mins + ret.duration_mins
-            pairs.append(((score, total, stay_hours, combo["label"]), {"combo": combo, "travel": travel}))
+            pairs.append(((combo["score"], combo["total_try"], combo["stay_hours"], combo["label"]),
+                          {"combo": combo, "travel": travel}))
 
     pairs.sort(key=lambda item: item[0])
     return pairs
@@ -305,15 +321,41 @@ def cheapest_side_combo(
     The result has the ``combine_roundtrip`` combination shape (``badges`` empty), or is None.
     """
     kinds = frozenset(side_kinds)
-    for _, item in sorted(
-            _all_pairs(outbound_options, return_options, min_stay_hours, max_stay_days,
-                       time_value_try_per_hour, extra_kinds=kinds),
-            key=lambda pair: (pair[1]["combo"]["total_try"], pair[0])):
-        combo = item["combo"]
-        out, ret = combo["outbound"], combo["return"]
-        if out.get("kind") not in kinds and ret.get("kind") not in kinds:
-            continue
-        if option_price(out) is None or option_price(ret) is None:
-            continue
-        return combo
-    return None
+    if not kinds:
+        return None
+    time_value = float(time_value_try_per_hour)
+    min_stay = timedelta(hours=max(0.0, float(min_stay_hours or 0.0)))
+    max_stay = None if max_stay_days is None else timedelta(days=float(max_stay_days))
+
+    # Same candidates and order as _all_pairs(..., extra_kinds=kinds); the index in that order is the
+    # final tie-break (the reference sorts stably over pairs built outbound-major).
+    def eligible(options):
+        return [(index, side, side.option.get("kind") in kinds)
+                for index, side in enumerate(_prepare(options, time_value, kinds))
+                if option_price(side.option) is not None]
+
+    outs = eligible(outbound_options)
+    rets = sorted(eligible(return_options), key=lambda item: item[1].price)
+    side_rets = [item for item in rets if item[2]]
+    outs.sort(key=lambda item: item[1].price)
+
+    # The choice key is (total_try, score, total_try, stay_hours, label, out index, ret index), as in
+    # sorting every valid pair. round(a + b, 2) never decreases as b grows, so once a return makes the
+    # total exceed the best one, the remaining (dearer) returns of that outbound cannot win.
+    best_key = None
+    best = None
+    for out_index, out, out_is_side in outs:
+        for ret_index, ret, _ in (rets if out_is_side else side_rets):
+            total = round(out.price + ret.price, 2)
+            if best_key is not None and total > best_key[0]:
+                break
+            gap = _pair_gap(out, ret, min_stay, max_stay)
+            if gap is None:
+                continue
+            key = (total, round(out.score + ret.score, 2), total, round(gap.total_seconds() / 3600.0, 2),
+                   _pair_label(out, ret), out_index, ret_index)
+            if best_key is None or key < best_key:
+                best_key, best = key, (out, ret, gap)
+    if best is None:
+        return None
+    return _make_combo(*best)

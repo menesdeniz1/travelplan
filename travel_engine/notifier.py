@@ -398,7 +398,9 @@ class AlertNotifier:
                 f"{direct_saving_str}\n"
                 f"🔥 <b>Bütçe Kazancı:</b> <code>+{budget_saving:,.0f} ₺</code>"
                 f"{note_str}\n\n"
-                f"✨ <i>Virtual Interlining ile çevre havalimanı ve tren birleştirildi.</i>"
+                # Kind-neutral: this alert also covers ground-only and two separate-ticket flight
+                # options, and the caller passes neither the option kind nor its legs.
+                f"✨ <i>Aşamalar ayrı ayrı biletlenebilir; aktarma sürelerini kendiniz kontrol edin.</i>"
             )
 
             ok, _ = self._post_telegram(text)
