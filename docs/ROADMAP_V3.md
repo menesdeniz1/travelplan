@@ -26,7 +26,7 @@ Yapılanlar:
 
 Faz 0'dan kalan açıklar:
 1. **Golden kasetler eksik.** `tests/golden/baseline.json` 490 kayıt eksiğini (ath_prg 110, ist_prg 57, prg_ist_via 294, lon_vie 29) taban olarak kabul ediyor. Kapatmak canlı yeniden kayıt gerektirir.
-2. **Eşzamanlı tarama yarışı.** Telegram bozukken iki tarama çakışırsa (`daemon_tracker.py` `_release_watch_claim` / `_release_trip_alert_claim`) teslim edilmemiş bir fiyat "bildirildi" olarak geri yüklenebiliyor; Telegram uyarısı fiyat daha da düşene kadar bastırılıyor. Web uyarısı kaybolmuyor.
+2. **Eşzamanlı tarama yarışı — kapatıldı.** Telegram bozukken çakışan taramalarda teslim edilmemiş fiyat artık "bildirildi" olarak geri yüklenmiyor, sonraki tarama Telegram'ı yeniden deniyor (`daemon_tracker.py` `_AlertClaim`; `tests/test_scan_race.py`).
 3. ~~**Aktarmalı rotalarda bölge varışı.**~~ Kapatıldı: `next_day_queue` ertesi günkü ikinci uçuşu doğrudan kategoriyle aynı uçlarla (`endpoints`) arıyor; "Girit" için HER ve CHQ (`tests/test_next_day_region.py`).
 4. **Uyarı tekilleştirme penceresi.** Yalnızca son 50 web kaydına bakıyor.
 5. `include_multimodal: null` veya `""` artık `true` sayılıyor (`server_v2.py` `_flag_field`); istemci böyle göndermiyor ama sözleşme netleşmeli.
