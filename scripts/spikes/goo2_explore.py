@@ -58,7 +58,7 @@ def extract_explore_destinations(page) -> List[Dict[str, Any]]:
 
             # Check if there is a price in any of the lines
             price_val = None
-            for idx, line in enumerate(lines):
+            for line in lines:
                 if ("TL" in line or "₺" in line or "TRY" in line) and any(c.isdigit() for c in line):
                     p = parse_price(line)
                     if p and p > 100:
