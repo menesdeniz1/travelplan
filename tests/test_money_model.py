@@ -25,7 +25,6 @@ from travel_engine.providers import flixbus_provider as fp
 from travel_engine.providers import trenitalia_provider as tp
 from travel_engine.providers.flixbus_provider import FlixBusProvider
 from travel_engine.providers.google_maps_transit_provider import parse_departures
-from travel_engine.providers.live_rail_provider import LiveRailProvider
 from travel_engine.providers.obilet_schedule import ObiletScheduleProvider
 from travel_engine.providers.rail_bus_provider import RailBusProvider, ScheduledSegment, segment_from_dict
 from travel_engine.providers.trenitalia_provider import TrenitaliaProvider

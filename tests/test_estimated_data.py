@@ -7,7 +7,7 @@ from unittest import mock
 from travel_engine.price_history import PriceHistoryManager
 from travel_engine.providers import google_flights_provider as gfp
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
-from travel_engine.providers.rail_bus_provider import RailBusProvider, ScheduledSegment
+from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 
 class PriceHistoryEstimateTests(unittest.TestCase):
