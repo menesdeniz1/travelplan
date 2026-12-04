@@ -33,6 +33,8 @@ OWN_SIDE_KEEP = 6
 EXTRA_SIDE_KEEP = 2          # near non-LCC airports without flight volume: searched only with spare budget
 VIA_COUNTRY_ENDS = 3         # airports searched per fixed country waypoint
 VIA_CITY_ENDS = 2            # airports searched per multi-airport city (origin, waypoint or destination)
+CITY_TAIL_ENDS = 3           # auto mode: a multi-airport city's airports past VIA_CITY_ENDS, up to this many,
+                             # are searched only in tail blocks of hub_chains (Crete: JSH)
 VIA_SIDE_KEEP = 2            # side airports kept per waypoint end in via mode (T12)
 VIA_SIDE_MAX_SEARCHES = 4    # maximum flight searches spent on via_side category (T12)
 DEDUPE_TOTAL_TOLERANCE = 0.01  # options with the same flights and a true total within 1% are near-duplicates

@@ -19,6 +19,7 @@ from .constants import (
     BUDGET_WARNING,
     CALENDAR_PRUNE_MARGIN,
     CATEGORY_NAMES,
+    CITY_TAIL_ENDS,
     DATE_FMT,
     LATE_CATEGORIES,
     LCC_HUBS,
@@ -172,15 +173,30 @@ class _PlanningMixin:
         A metro city (METRO_GROUPS, the provider searches it by the metro name) and a single-airport city
         stay one request, and so does a name whose airports are in different countries. A non-metro city with
         several airports, all in one country (a region such as Crete), is searched by
-        its own airport codes, ranked as in the fixed-stop mode, up to VIA_CITY_ENDS."""
-        # Same-named cities in different countries (Brest FR / BY) are not one place: they keep one request.
-        if (place.kind == "city" and len(place.airports) > 1 and not self.is_metro_city(place)
-                and len({ap.country for ap in place.airports}) == 1):
-            centers = [p.center for p in self.places[:2] if p is not place and p.center is not None]
-            return self.ranked_ends(place, centers, VIA_CITY_ENDS)
+        its own airport codes, ranked as in the fixed-stop mode, up to VIA_CITY_ENDS (see tail_ends)."""
+        if self.is_region_city(place):
+            return self.ranked_ends(place, self.end_centers(place), VIA_CITY_ENDS)
         if place.kind in ("city", "airport"):
             return [self.request(place)]
         return [(code, code) for code in place.codes[:3]]
+
+    def is_region_city(self, place: _Place) -> bool:
+        """True for a non-metro city with several airports, all in one country (a region such as Crete)."""
+        # Same-named cities in different countries (Brest FR / BY) are not one place: they keep one request.
+        return (place.kind == "city" and len(place.airports) > 1 and not self.is_metro_city(place)
+                and len({ap.country for ap in place.airports}) == 1)
+
+    def end_centers(self, place: _Place) -> List[Tuple[float, float]]:
+        """Centers of the other end (origin or destination), used to rank the airports of ``place``."""
+        return [p.center for p in self.places[:2] if p is not place and p.center is not None]
+
+    def tail_ends(self, place: _Place) -> List[Tuple[str, Optional[str]]]:
+        """Airports of a region city past its endpoints (VIA_CITY_ENDS), up to CITY_TAIL_ENDS in all: Crete's
+        third airport (JSH). Same ranking as endpoints, so endpoints + tail_ends is one ranked list. They are
+        searched only in the tail blocks of the hub_chains category (plan_auto); [] for every other place."""
+        if not self.is_region_city(place):
+            return []
+        return self.ranked_ends(place, self.end_centers(place), CITY_TAIL_ENDS)[VIA_CITY_ENDS:]
 
     # ------------------------------------------------------------ calendar prices (no browser)
 
@@ -591,12 +607,9 @@ class _PlanningMixin:
                 top = self.hubs[:3]
                 hub_pairs += [((h1, h1), (h2, h2)) for h1 in top for h2 in top if h1 != h2]
             hub_queue: List[Tuple[Any, Any, str]] = self.round_robin(hub_pairs)
-            if len(d_ends) > 1:
-                # Several destination endpoints (a region such as Crete: HER, CHQ): hub -> every endpoint on the
-                # same day. Every hub gets its first endpoint (above) before any gets the next one, one block per
-                # endpoint, so a small budget is not spent on later endpoints and run_plan's sort keeps the order.
-                hub_queue = _QueueBlocks([hub_queue] + [
-                    self.round_robin([((hub, hub), end) for hub in self.hubs]) for end in d_ends[1:]])
+            tail_blocks = self.hub_tail_blocks(o_ends, d_ends)
+            if tail_blocks:
+                hub_queue = _QueueBlocks([hub_queue] + tail_blocks)
             # Extra near airports (no flight volume gate): only with budget left after everything else.
             extra_pairs = self.side_pairs(
                 lambda a, oa, b, ob: not (oa and ob) and (oa or ob or self.max_stops >= 2),
@@ -612,6 +625,36 @@ class _PlanningMixin:
                 ("side_extra", None, self.round_robin(extra_pairs)),
             ]
         self.run_plan(categories, next_day=self.max_stops >= 1)
+
+    def hub_tail_blocks(self, o_ends: List[Tuple[str, Optional[str]]],
+                        d_ends: List[Tuple[str, Optional[str]]]) -> List[List[Tuple[Any, Any, str]]]:
+        """Same-day blocks appended after the hub_chains queue of plan_auto, one block per endpoint, in order:
+
+        1. hub -> every later destination endpoint (a region such as Crete: HER, CHQ);
+        2. every later origin endpoint -> hub (the mirror image on the departure side);
+        3. the tail airports of a region destination, then of a region origin (tail_ends; Crete: JSH): origin
+           endpoints -> tail airport and hub -> tail airport; tail airport -> destination endpoints (and
+           destination tail airports) and tail airport -> hub.
+        Every hub gets the first endpoints (in the main queue) before any gets a later one, so a small budget
+        is not spent on later endpoints, and run_plan's known-bound sort stays inside each block.
+        [] when both ends are single endpoints without tail airports: their queue is unchanged.
+        A tail airport is never searched to itself (JSH -> Girit, Girit -> Girit: no JSH -> JSH search)."""
+        def code(end: Tuple[str, Optional[str]]) -> str:
+            return (end[1] or end[0]).upper()
+
+        def distinct(pairs: List[Tuple[Any, Any]]) -> List[Tuple[Any, Any]]:
+            return [(a, b) for a, b in pairs if code(a) != code(b)]
+
+        hubs = [(hub, hub) for hub in self.hubs]
+        o_tail, d_tail = self.tail_ends(self.places[0]), self.tail_ends(self.places[1])
+        blocks = [self.round_robin([(hub, end) for hub in hubs]) for end in d_ends[1:]]
+        blocks += [self.round_robin([(end, hub) for hub in hubs]) for end in o_ends[1:]]
+        blocks += [self.round_robin(distinct([(o_end, end) for o_end in o_ends] + [(hub, end) for hub in hubs]))
+                   for end in d_tail]
+        blocks += [self.round_robin(distinct([(end, d_end) for d_end in d_ends + d_tail]
+                                             + [(end, hub) for hub in hubs]))
+                   for end in o_tail]
+        return [block for block in blocks if block]
 
     def ranked_ends(self, place: _Place, centers: List[Tuple[float, float]],
                     limit: int) -> List[Tuple[str, Optional[str]]]:
