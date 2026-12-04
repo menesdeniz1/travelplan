@@ -57,7 +57,7 @@ Tek bir süreç çalışır: sunucu. Telegram, tarama ve HTTP istekleri aynı s�
 | :--- | :--- |
 | `server_v2.py` | HTTP uçları, parametre doğrulama (`_normalize_trip_query` ve yardımcıları), bileşenlerin oluşturulması, tarama iş parçacığı, Telegram başlatma. |
 | `travel_engine/trip_planner.py` | Tek arama girişi (`plan_trip`): HTTP `/api/trip-search`, Telegram `/ara`, `/gezi`, `/tur` ve takip taraması (kurallı takip ve klasik takibin çok modlu kısmı) bunu kullanır. Rota motorunu çağırır, seçenekleri ortak biçime çevirir, esnek tarih, gidiş-dönüş ve al/bekle önerisini ekler. `route_engine` zorunludur (anahtar sözcükle verilir); verilmezse `ValueError`. |
-| `travel_engine/route_engine.py` | Zincir araması: aday havalimanları, arama bütçesi, DFS, maliyet ve risk, puanlama, rozetler. |
+| `travel_engine/route_engine/` | Zincir araması: aday havalimanları, arama bütçesi, DFS, maliyet ve risk, puanlama, rozetler. Paket; `travel_engine.route_engine` eski tek dosyanın bütün adlarını dışa aktarır. Alt modüller ve bağımlılık sırası §4'te. |
 | `travel_engine/airports.py` | Havalimanı veritabanı (`airports.csv`, 707 satır, 53 ülke) ve şehir merkezleri (`city_centres.csv`, 426 satır; 10 büyük şehir referansa karşı test edilir, diğerleri doğrulanmadı). Çözümleme, mesafe, şehir ⇄ havalimanı grupları. Tek yer adı sözlüğü `CITY_NAMES` (kanonik İngilizce şehir adı → Türkçe ad ve diğer yazımlar) ve genel API'si `canonical_city`, `city_spellings`, `turkish_name`, `provider_name`; ülke adları `_COUNTRY_NAMES` (`country_names`). Şehir yazımı bilen her modül (`geo_clusters`, `tour_explore`, Google Flights `CITY_MAP`, RegioJet `TURKISH_ALIASES`, FlixBus, Trenitalia, obilet) bunu buradan türetir; sağlayıcıda yalnızca "kanonik ad → sağlayıcının beklediği ad" istisnaları kalır. `_AIRPORT_MUNICIPALITY` bir yerin havalimanının `airports.csv` belediye adını tutar (Frankfurt → "Frankfurt am Main"). |
 | `travel_engine/geo_clusters.py` | 8 şehir kümesi (Prag, Viyana, Bratislava, Budapeşte, Münih, Berlin, Selanik, Atina) için havalimanı ve tren kümesi verisi ve koordinatlar. Kara yolu katmanı (`RailBusProvider`) ve `GET /api/clusters` kullanır. `CITY_ALIASES` ve `COUNTRY_NAMES` `airports` sözlüğünden türetilir. |
 | `travel_engine/costs.py` | Bagaj, transfer, otel tahmini; yolculuk maliyet dökümü; bağlantı ve yolculuk riski. |
@@ -128,9 +128,26 @@ JSON yanıt (200): query, options, best_*, cheapest_*, fastest, searched_dates, 
 
 ---
 
-## 4. Rota motoru (`route_engine.py`)
+## 4. Rota motoru (`route_engine/`)
 
-Modülün başındaki docstring algoritmanın ayrıntılı tanımıdır; burada özet verilir.
+Paketin `__init__.py` dosyasının başındaki docstring algoritmanın ayrıntılı tanımıdır; burada özet verilir.
+
+Modül haritası (bağımlılık tek yönlü, yukarıdan aşağıya; Faz 1'de tek dosyadan davranış değişmeden bölündü):
+
+| Alt modül | İçerik |
+| :--- | :--- |
+| `constants.py` | Eşikler, bütçe payları, uyarı ve rozet metinleri, `LCC_HUBS`, `CATEGORY_NAMES`; paket günlükçüsü (`travel_engine.route_engine` adıyla) ve `_package()`. |
+| `timeutil.py` | Küçük metin yardımcıları, transfer etiketleri, saat dilimleri (UTC anları, yerel saat metni). |
+| `helpers.py` | Durumsuz yardımcılar: yan aday puanı, seçenek anahtarları, kara bacağı fiyatı, `_supports_kwarg`. |
+| `models.py` | `_Place`, `_Flight`, `_Leg`, `_State`; uçuş kartı okuma (`_parse_flight`), bacak dökümü (`_serialise_leg`), `_FallbackCosts`. |
+| `candidates.py` | `_CandidatesMixin`: yer çözümleme, yan ve uzak adaylar, hub seçimi, sabit duraklar (§4.1). |
+| `planning.py` | `_PlanningMixin`: uçuş aramaları, takvim budaması, bütçe kategorileri ve kuyruklar (`plan_auto`, `plan_via`, `next_day_queue`) (§4.2). |
+| `chains.py` | `_ChainsMixin`: transfer, kalış, kara bacakları, sıralama cezası ve zincir araması `dfs` (§4.3). |
+| `run.py` | `_Run`: bir aramanın durumu (dataclass); yöntemleri yukarıdaki üç mixin'den gelir. |
+| `options.py` | `_OptionsMixin` (RouteEngine): seçenek kurma, birleştirme, maliyet, puan, rozetler, kıl payı seçenekler, sonuç; iz toplamları, aday listeleri, Schengen kuralı (§4.4). |
+| `engine.py` | `RouteEngine` ve `search`. |
+
+Testlerin pakette yamaladığı adlar (`_coord_for_place`, `MAX_DFS_STATES`, `NEAR_MISS_CHAIN_CAP`, `MAX_COMPLETE_CHAINS`) kullanıldıkları yerde çağrı anında paketten okunur (`constants._package()`); `mock.patch("travel_engine.route_engine.<ad>")` bölmeden önceki gibi etkilidir. Paket yapısını `tests/test_route_engine_package.py` denetler (eski adlar, döngüsüz içe aktarma, alt modül başına en çok 1000 satır).
 
 ### 4.1 Çözümleme ve adaylar
 - Kalkış ve varış yerleri `AirportDB` ile havalimanı listesine çözülür (havalimanı kodu, şehir, metro grubu veya ülke).
