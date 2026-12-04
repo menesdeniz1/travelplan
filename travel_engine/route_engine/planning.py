@@ -637,14 +637,22 @@ class _PlanningMixin:
            destination tail airports) and tail airport -> hub.
         Every hub gets the first endpoints (in the main queue) before any gets a later one, so a small budget
         is not spent on later endpoints, and run_plan's known-bound sort stays inside each block.
-        [] when both ends are single endpoints without tail airports: their queue is unchanged."""
+        [] when both ends are single endpoints without tail airports: their queue is unchanged.
+        A tail airport is never searched to itself (JSH -> Girit, Girit -> Girit: no JSH -> JSH search)."""
+        def code(end: Tuple[str, Optional[str]]) -> str:
+            return (end[1] or end[0]).upper()
+
+        def distinct(pairs: List[Tuple[Any, Any]]) -> List[Tuple[Any, Any]]:
+            return [(a, b) for a, b in pairs if code(a) != code(b)]
+
         hubs = [(hub, hub) for hub in self.hubs]
         o_tail, d_tail = self.tail_ends(self.places[0]), self.tail_ends(self.places[1])
         blocks = [self.round_robin([(hub, end) for hub in hubs]) for end in d_ends[1:]]
         blocks += [self.round_robin([(end, hub) for hub in hubs]) for end in o_ends[1:]]
-        blocks += [self.round_robin([(o_end, end) for o_end in o_ends] + [(hub, end) for hub in hubs])
+        blocks += [self.round_robin(distinct([(o_end, end) for o_end in o_ends] + [(hub, end) for hub in hubs]))
                    for end in d_tail]
-        blocks += [self.round_robin([(end, d_end) for d_end in d_ends + d_tail] + [(end, hub) for hub in hubs])
+        blocks += [self.round_robin(distinct([(end, d_end) for d_end in d_ends + d_tail]
+                                             + [(end, hub) for hub in hubs]))
                    for end in o_tail]
         return [block for block in blocks if block]
 

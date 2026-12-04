@@ -129,6 +129,14 @@ class UnchangedQueueTests(unittest.TestCase):
     def test_metro_origin_single_airport_destination_keeps_every_queue(self):
         self.assert_same_as_old("Istanbul", "Viyana", 2)
 
+    def test_country_ends_have_no_hubs_and_keep_every_queue(self):
+        """A country place has no center, so pick_hubs gives no hub: no later endpoint -> hub search exists."""
+        for origin, destination in (("Türkiye", "Prag"), ("Prag", "Türkiye")):
+            with self.subTest(origin=origin, destination=destination):
+                run = self.assert_same_as_old(origin, destination, 1)
+                self.assertEqual(run.hubs, [])
+                self.assertEqual(len(run.endpoints(run.places[0 if origin == "Türkiye" else 1])), 3)
+
     def test_two_airport_destination_keeps_every_queue(self):
         run = self.assert_same_as_old("Istanbul", "Tenerife", 1)
         self.assertEqual(len(run.endpoints(run.places[1])), 2)
@@ -261,6 +269,14 @@ class ThirdRegionAirportTests(unittest.TestCase):
         engine, flights, _, _ = make_engine({})
         engine.search("Istanbul", "Girit", [DAY], max_stops=1, flight_search_budget=6)
         self.assertEqual(flights.calls[-1], ("Istanbul", "JSH", DAY))
+
+    def test_tail_airport_is_never_searched_to_itself(self):
+        for origin, destination in (("JSH", "Girit"), ("Girit", "JSH"), ("Girit", "Girit")):
+            with self.subTest(origin=origin, destination=destination):
+                engine, flights, _, _ = make_engine({})
+                engine.search(origin, destination, [DAY, LATER], max_stops=1, flight_search_budget=200)
+                self.assertFalse([c for c in flights.calls if c[0] == c[1] == "JSH"], flights.calls)
+                self.assertTrue([c for c in flights.calls if "JSH" in c[:2]])  # JSH is still searched
 
     def test_non_stop_search_does_not_search_jsh(self):
         engine, flights, _, _ = make_engine({})
