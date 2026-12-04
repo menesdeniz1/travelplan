@@ -168,10 +168,10 @@ Her yeni `search_flights` çağrısı bütçeden düşer. Önbellekten dönen so
 | C3 | LCC kalkış yan yolu → kendi hedef havalimanı | ara durak ≥ 1 | ≤ %15 |
 | C4 | diğer yan yol çiftleri (en az bir ucu kendi değil) | ara durak ≥ 1 (tek uç yan yol); ≥ 2 (iki uç da yan yol) | ≤ %15 |
 | C4b | uzak yan yol: bir uca en fazla 650 km yol mesafesindeki, kara bağlantısı bilinen LCC veya büyük havalimanları | ara durak ≥ 1 | ≤ %10 |
-| C5 | hub zincirleri: A→H ve H→B; kara + hub; hub→hub | ara durak ≥ 1 / 2 / 3 | kalanın tamamı (en az %20) |
+| C5 | hub zincirleri: A→H ve H→B (B'nin birden çok arama ucu varsa, örn. bölge, her uç: önce her hub için ilk uç, sonra ikinci uç); kara + hub; hub→hub | ara durak ≥ 1 / 2 / 3 | kalanın tamamı (en az %20) |
 
-- Politika: C1 hiç kısıtlanmaz. İlk geçişte C2–C4 kendi payları kadar harcar; C5 kalanı kullanır. İkinci geçiş, C2–C4'ten artanları aynı sırayla arar. Üçüncü geçiş yalnızca bütçe kaldıysa "ertesi gün ikinci uçuş" aramalarını yapar.
-- Her kategori içinde, SearchLog'da geçmiş en ucuz fiyatı bilinen çiftler önce gelir. Tarihler round-robin ile dönüşümlü dağıtılır.
+- Politika: C1 hiç kısıtlanmaz. İlk geçişte C2–C4 kendi payları kadar harcar; C5 kalanı kullanır. İkinci geçiş, C2–C4'ten artanları aynı sırayla arar. Üçüncü geçiş yalnızca bütçe kaldıysa "ertesi gün ikinci uçuş" aramalarını yapar. Bu kuyruk her tarih içinde varış uçlarına göre dönüşümlüdür: her bağlantı havalimanı ilk ucunu almadan hiçbiri ikinci ucunu almaz.
+- Her kategori içinde, SearchLog'da geçmiş en ucuz fiyatı bilinen çiftler önce gelir. Tarihler round-robin ile dönüşümlü dağıtılır. Fiyat sınırı bilinen aramalar (takvim, gözlem) kendi aralarında ucuzdan pahalıya dizilir; birden çok varış uçlu hedefte bu sıralama yalnızca uç bloğu içinde (C5'te uç başına, ertesi gün kuyruğunda tarih ve uç başına) yapılır, uç sırası bozulmaz.
 - Bütçe dolunca `budget_exhausted=True` ve `BUDGET_WARNING` eklenir.
 - Takvim budaması: bir rotanın o günkü Google takvim fiyatı, şimdiye kadarki en iyi seçenek puanının 1,3 katını (`CALENDAR_PRUNE_MARGIN`) aşıyorsa o uçuş araması yapılmaz (C1'de uygulanmaz). Atlanan aramalar `pruned_searches` içinde sayılır.
 - Yakın ama hacimsiz havalimanları (`side_extra`) ve ara durak yan havalimanları (`via_side`) yalnızca diğer kategorilerden sonra, artan bütçeyle aranır.
