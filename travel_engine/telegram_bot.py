@@ -28,6 +28,7 @@ import uuid
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
+from travel_engine.providers.base import FlightProvider
 from travel_engine.tour_explore import format_nights_line
 
 logger = logging.getLogger(__name__)
@@ -1353,7 +1354,7 @@ class TelegramCommandBot:
     def __init__(
         self,
         notifier: Any,
-        flight_provider: Any,
+        flight_provider: FlightProvider,
         router: Any,
         poll_timeout: int = 25,
         tracker: Any = None,

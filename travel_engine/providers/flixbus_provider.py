@@ -313,7 +313,11 @@ class FlixBusProvider:
     falling back to ``total``), ``price_try`` converted with ``fx`` and ``price_is_estimated=False``.
     ``operator`` is the brand of the bus or train ("FlixBus", "FlixTrain", or a partner brand);
     ``mode`` is "train" only when every leg is a train, otherwise "bus".
+
+    A ``GroundSource`` (travel_engine/providers/base.py).
     """
+
+    name = SOURCE
 
     def __init__(
         self,
@@ -347,6 +351,9 @@ class FlixBusProvider:
         earliest_dep_time: Optional[str] = None,
         max_results: int = 6,
         max_transfers: int = 1,
+        *,
+        from_coord: Optional[Tuple[float, float]] = None,
+        to_coord: Optional[Tuple[float, float]] = None,
     ) -> Optional[List[ScheduledSegment]]:
         """FlixBus connections on ``date_str`` (YYYY-MM-DD), sorted by departure.
 
@@ -358,6 +365,8 @@ class FlixBusProvider:
         A place that stands for several FlixBus cities (see ``MAX_CITIES_PER_PLACE`` and ``_pick_cities``)
         is searched for every city pair and the trips are merged; identical trips are kept once, the cheapest.
         A failed pair is skipped when another pair succeeded; the failure stays in ``health_status``.
+
+        ``from_coord``/``to_coord`` are accepted for the common ``GroundSource`` signature and not used.
         """
         try:
             day = datetime.strptime(date_str, "%Y-%m-%d").date()

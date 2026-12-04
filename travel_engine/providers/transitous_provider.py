@@ -484,7 +484,11 @@ class TransitousProvider:
     given), sorted by departure and capped at ``max_results``. ``[]`` means Transitous answered with
     no usable journey; ``None`` means the provider is disabled, a place cannot be resolved, the input
     is malformed or the service failed.
+
+    A ``GroundSource`` (travel_engine/providers/base.py).
     """
+
+    name = SOURCE
 
     def __init__(
         self,

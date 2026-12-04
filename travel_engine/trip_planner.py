@@ -40,6 +40,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from travel_engine import advisor
 from travel_engine.flexdates import expand_flex_dates, flex_summary
 from travel_engine.geo_clusters import GeoClusterRegistry
+from travel_engine.providers.base import FlightProvider
 from travel_engine.multimodal_router import (
     DEFAULT_TIME_VALUE_TRY_PER_HOUR,
     NIGHT_WAIT_MIN_OVERLAP_MINS,
@@ -395,7 +396,7 @@ class TripPlanner:
 
     def __init__(
         self,
-        flight_provider: Any,
+        flight_provider: FlightProvider,
         router: Any,
         geo_registry: Optional[GeoClusterRegistry] = None,
         self_transfer_buffer_mins: int = DEFAULT_SELF_TRANSFER_BUFFER_MINS,

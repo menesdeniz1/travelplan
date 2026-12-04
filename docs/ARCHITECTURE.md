@@ -64,6 +64,7 @@ Tek bir süreç çalışır: sunucu. Telegram, tarama ve HTTP istekleri aynı s�
 | `travel_engine/flexdates.py` | Tarih genişletme (±gün) ve tarih başına en ucuz seçenek. |
 | `travel_engine/advisor.py` | Geçmiş gözlemlerden al / bekle / belirsiz önerisi. |
 | `travel_engine/multimodal_router.py` | Çok modlu yönlendirici (uçuş + havalimanı transferi + tren/otobüs). Telegram `/ara`, takip tarayıcısı (`daemon_tracker`) ve planlayıcının eski yolu bunu kullanır. Arayüzün Çok Modlu paneli `/api/trip-search` kullanır. |
+| `travel_engine/providers/base.py` | Sağlayıcı arayüzleri (`typing.Protocol`, `runtime_checkable`): `FlightProvider` (`search_flights`, `health_status`), `GroundSource` (tek kara kaynağı: `name`, `can_resolve`, `search`, `health_status`), `GroundProvider` (motorun kara yüzü: `find_ground`, `ground_distance_km`), obilet eklentileri için `FareHintSource` (`from_prices`) ve `RouteScheduleSource` (`departures`). Taban sınıf yoktur; üyeleri taşıyan her nesne uyar. `RouteEngine`, `TripPlanner`, `DaemonTracker` ve `TelegramCommandBot` kurucularındaki sağlayıcı parametreleri bu tiplerle işaretlidir. Ayrıntı §5. |
 | `travel_engine/providers/google_flights_provider.py` | Google Flights kazıma, tarayıcı yönetimi, önbellek, sağlık, arama kaydı. |
 | `travel_engine/providers/live_rail_provider.py` | RegioJet canlı tren verisi (sefer, fiyat, istasyon çözümleme). |
 | `travel_engine/providers/flixbus_provider.py` | FlixBus otobüs verisi (belgesiz arama uçları). `server_v2.py` içinde `rail_provider`'a `bus_provider` olarak bağlıdır; daemon aynı örneği kullanır. |
@@ -205,6 +206,22 @@ find_ground(from, to, date, earliest_dep_time)
      (allow_estimate=False ise 4 ve 5 atlanır)
  6. Sırala (kalkış saati), max_results ile kırp
 ```
+
+### Sağlayıcı arayüzü (`providers/base.py`)
+
+| Protocol | Kim uyar | Zorunlu üyeler | İsteğe bağlı (çağıran `getattr` ile yoklar) |
+| :--- | :--- | :--- | :--- |
+| `FlightProvider` | `GoogleFlightsProvider`, `replay.RecordReplayFlightProvider` | `search_flights(origin, destination, departure_date, return_date=None, trip_type=...) -> list[dict]`, `health_status() -> dict` | `search_concurrency()`, `stats()`, `get_calendar_prices(..., max_age_secs=None)` |
+| `GroundSource` | `LiveRailProvider` (`name="live"`), `FlixBusProvider` (`"flixbus"`), `TrenitaliaProvider` (`"trenitalia"`), `TransitousProvider` (`"transitous"`), `GoogleMapsTransitProvider` (`"google_maps"`) | `name`, `can_resolve(place) -> bool`, `search(from_place, to_place, date_str, earliest_dep_time=None, *, from_coord=None, to_coord=None, max_results=...) -> list[ScheduledSegment] \| None`, `health_status() -> dict` | kaynağa özgü ek anahtarlar (`max_transfers`, RegioJet `modes`, Maps `budget`) |
+| `GroundProvider` | `RailBusProvider`, `replay.RecordReplayGroundProvider` | `find_ground(...)`, `ground_distance_km(...)` | `find_ground` anahtarları `allow_estimate`, `maps_budget`; `find_ground_live`, `maps_budget_limit`, `stats()`, `sources_health()` |
+| `FareHintSource` | `ObiletFromPrices` (`name="obilet"`) | `from_prices(from_place, to_place) -> dict`, `health_status()` | — |
+| `RouteScheduleSource` | `ObiletScheduleProvider` (`name="obilet_page"`) | `departures(from_place, to_place, date_str=None)`, `health_status()` | — |
+
+- `GroundSource.search` sözleşmesi: `[]` "kaynak yanıt verdi, sefer yok", `None` "yanıt yok" (yer çözülemedi, hatalı girdi, servis hatası, kapalı). Hiçbir zaman istisna fırlatmaz. Kullanmadığı parametreleri yok sayar (RegioJet, FlixBus ve Trenitalia koordinatları; RegioJet'te `max_results=None` sınırsızdır, varsayılan budur).
+- `name`, kaynağın bacaklarındaki `source` değeriyle aynıdır.
+- `RailBusProvider` canlı kaynakları tek döngüde (`_live_sources` → `_call_source`) sorar. Her yerleşik kaynağın bir yuvası (`_LIVE_SLOTS`) vardır: kurucu özniteliği, bacak etiketi, önbellek anahtarı (RegioJet için `"regiojet"`), sağlık anahtarı, tek çağrı mı sayfalı mı, hangi anahtar sözcüklerin geçileceği. Bacak etiketi yuvadan gelir, nesnenin `name`'inden değil; böylece `name` taşımayan test sahteleri eskisi gibi çalışır ve kaynaklara giden argümanlar (dolayısıyla önbellek girdileri) değişmez.
+- Kurucudaki `ground_sources=[...]` listesi yeni `GroundSource` nesnelerini Transitous'tan sonra ekler: tüm gün için tek çağrı (`earliest_dep_time=None`, `from_coord`/`to_coord`, `max_results=500`), bacaklar ve önbellek anahtarı kaynağın `name`'i ile, `sources_health()` içinde de `name` anahtarıyla. Yerleşik adlar (`live`, `regiojet`, `flixbus`, `trenitalia`, `transitous`, `google_maps`, `table`, `estimate`, `obilet`, `obilet_page`) ve tekrar eden adlar `ValueError` verir.
+- Google Haritalar yedek kaynak olarak döngünün dışında kalır (yalnızca canlı kaynaklar boşsa, sayfa bütçesiyle ve kalkış saatine göre önbelleklenerek sorulur). obilet sefer sayfası yalnızca TR ⇄ GR/BG çiftlerinde sorulur.
 
 ### Birleştirme kuralları (`_merge_ground`)
 - Kaynaklar öncelik sırasıyla işlenir. İki segment **aynı servis** sayılır: aynı mod (tren/otobüs), kalkış farkı ≤ 5 dk ve varış farkı ≤ 10 dk.
@@ -432,4 +449,5 @@ Bu yollar hâlâ çalışır ve testleri vardır; yeni geliştirme için kullan�
 3. **Canlı RegioJet koridoru:** `live_rail_provider.py` içinde `REGIOJET_STATION_IDS` (istasyon ID'leri) ve gerekirse `LIVE_CORRIDORS`. Yeni çiftler için `search()` çoğu zaman zaten çalışır; ID'leri RegioJet konum listesinden alın.
 4. **Statik tablo:** `rail_bus_provider.py` içinde `_corridors` sözlüğüne `(ilk kalkış, aralık, süre, fiyat, operatör, mod)` ekleyin. Bu veri tahmini sayılır.
 5. **FlixBus'ı kapatmak veya değiştirmek:** `server_v2.py` içindeki `RailBusProvider(...)` çağrısından `bus_provider=` argümanını çıkarın ya da başka bir sağlayıcı verin. Testler (`test_ground_sources.py`) bu düzeni kapsar.
-6. Test: `python -m pytest -q`.
+6. **Yeni kara kaynağı:** `travel_engine/providers/` altında `GroundSource` sözleşmesine (`providers/base.py`, §5) uyan bir sınıf yazın: yeni ve tek bir `name` (bacaklardaki `source` değeri olur), hiç istisna fırlatmayan `can_resolve(place)`, `search(from_place, to_place, date_str, earliest_dep_time=None, *, from_coord=None, to_coord=None, max_results=6)` (`[]` sefer yok, `None` yanıt yok) ve istek atmayan `health_status()`. Ağ çağrısını kurucuda yapmayın. Sonra `server_v2.py` içindeki `RailBusProvider(...)` çağrısına `ground_sources=[YeniKaynak()]` ekleyin; kaynak Transitous'tan sonra sorulur, gün boyu önbelleğe alınır, `_merge_ground` ile birleşir ve `sources_health()`'te görünür. Testte ağa çıkmayın: `tests/test_provider_interface.py` içindeki sahte kaynak örneğini izleyin ve sınıfı oradaki uygunluk testlerine ekleyin. Kaynak sayfalı yanıt veriyorsa ya da koordinatla çözümleme yapıyorsa `rail_bus_provider._LIVE_SLOTS` içine yeni bir yuva eklemek gerekir.
+7. Test: `python -m pytest -q`.

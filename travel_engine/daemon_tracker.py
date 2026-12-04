@@ -22,6 +22,7 @@ from .notifier import AlertNotifier
 from .providers.google_flights_provider import GoogleFlightsProvider
 from .geo_clusters import GeoClusterRegistry
 from .providers.rail_bus_provider import RailBusProvider
+from .providers.base import FlightProvider, GroundProvider
 from .providers.live_rail_provider import LiveRailProvider
 from .multimodal_router import MultiModalRouter
 
@@ -340,9 +341,9 @@ class DaemonTracker:
         self,
         tracker: PriceTracker | None = None,
         notifier: AlertNotifier | None = None,
-        provider: GoogleFlightsProvider | None = None,
+        provider: FlightProvider | None = None,
         trip_planner: Any | None = None,
-        rail_provider: RailBusProvider | None = None,
+        rail_provider: GroundProvider | None = None,
         now_fn: Optional[Callable[[], datetime]] = None,
     ):
         self._now = now_fn or datetime.now

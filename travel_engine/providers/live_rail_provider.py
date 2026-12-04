@@ -394,7 +394,11 @@ class LiveRailProvider:
 
     ``eur_try_rate`` is the explicit constructor value when given, otherwise
     ``TRAVELPLAN_EUR_TRY`` when set, otherwise the live rate from ``fx``.
+
+    A ``GroundSource`` (travel_engine/providers/base.py); its segments carry ``source="live"``.
     """
+
+    name = "live"
 
     def __init__(
         self,
@@ -471,6 +475,10 @@ class LiveRailProvider:
         earliest_dep_time: Optional[str] = None,
         modes: Tuple[str, ...] = DEFAULT_TRANSFER_MODES,
         max_transfers: int = 1,
+        *,
+        from_coord: Optional[Tuple[float, float]] = None,
+        to_coord: Optional[Tuple[float, float]] = None,
+        max_results: Optional[int] = None,
     ) -> Optional[List[ScheduledSegment]]:
         """Connections between any two RegioJet places on one day.
 
@@ -484,6 +492,10 @@ class LiveRailProvider:
 
         Returns ``None`` when a place cannot be resolved or on any error, and ``[]``
         when both places resolve but no connection matches.
+
+        ``from_coord``/``to_coord`` are accepted for the common ``GroundSource`` signature and not used
+        (RegioJet resolves places by name). ``max_results`` None (the default) returns every connection
+        in RegioJet's order; a number keeps that many earliest departures.
         """
         if not _valid_date(date_str):
             return None
@@ -510,6 +522,9 @@ class LiveRailProvider:
                     continue
                 seg.price_try = round(seg.price_eur * rate, 2)
                 result.append(seg)
+            if max_results is not None:
+                result.sort(key=lambda seg: _minutes_of(seg.departure_time))
+                result = result[:max(0, int(max_results))]
             return result
         except Exception:  # a search problem must never break the caller
             logger.exception("RegioJet search failed for %s -> %s on %s", from_place, to_place, date_str)

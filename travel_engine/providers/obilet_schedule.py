@@ -161,7 +161,12 @@ def parse_schedule(
 
 
 class ObiletScheduleProvider:
-    """Bus schedule provider that scrapes obilet route pages. Never raises."""
+    """Bus schedule provider that scrapes obilet route pages. Never raises.
+
+    A ``RouteScheduleSource`` (travel_engine/providers/base.py); its segments carry ``source="obilet_page"``.
+    """
+
+    name = SOURCE
 
     def __init__(
         self,

@@ -221,7 +221,12 @@ def _iso_now() -> str:
 
 
 class ObiletFromPrices:
-    """Lowest fare per operator on an obilet route, as indicative "from" prices. Never raises."""
+    """Lowest fare per operator on an obilet route, as indicative "from" prices. Never raises.
+
+    A ``FareHintSource`` (travel_engine/providers/base.py), not a timetable source.
+    """
+
+    name = SOURCE
 
     def __init__(
         self,
