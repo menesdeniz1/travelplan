@@ -70,6 +70,13 @@ class ClassicMultimodalRoundTripTests(_ClassicBase):
         skipped = [line for line in logs.output if "round-trip" in line]
         self.assertEqual(len(skipped), 1)
 
+    def test_round_trip_watch_without_a_return_date_keeps_the_check(self):
+        # Such a watch is searched one way, so its prices are one-way prices
+        notifier = RecordingNotifier()
+        daemon, watch = self.make(notifier, trip_type="roundtrip", return_date=None)
+        daemon.scan_watch(watch)
+        self.assertEqual([a["multimodal_price"] for a in notifier.multimodal], [SIDE_PRICE])
+
     def test_one_way_watch_still_alerts(self):
         notifier = RecordingNotifier()
         daemon, watch = self.make(notifier, trip_type="oneway")

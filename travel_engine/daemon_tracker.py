@@ -818,8 +818,9 @@ class DaemonTracker:
         # Check Multi-Modal opportunities if enabled for this watch: the route engine (through the
         # trip planner) on the departure date; the cheapest side route is the multimodal price.
         if getattr(watch, "include_multimodal", True):
-            if watch.trip_type != "oneway":
+            if watch.trip_type != "oneway" and getattr(watch, "return_date", None):
                 # Side routes are one-way: comparing one with a round-trip price or budget is meaningless.
+                # A "roundtrip" watch without a return date is searched one way, so it keeps the check.
                 logger.info(f"Multimodal check for {watch.id} skipped: round-trip watch "
                             f"(side routes are one-way only)")
             elif self.trip_planner is None:
