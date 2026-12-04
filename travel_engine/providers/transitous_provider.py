@@ -393,7 +393,7 @@ def _journey(itinerary: object, day: date, max_transfers: int) -> Optional[_Jour
     dep = _local_time(start, first_stop)
     arr = _local_time(end, last_stop)
     if dep.date() != day:
-        return None  # the search covers one day; the rollover is find_ground_next's job
+        return None  # the search covers one day; the caller asks for the next day separately
     return _Journey(
         dep_mins=dep.hour * 60 + dep.minute,
         departure_time=dep.strftime("%H:%M"),

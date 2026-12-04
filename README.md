@@ -334,7 +334,7 @@ Tüm uçlar `http://localhost:8085` altındadır. Yanıtlar JSON'dur (UTF-8). Ta
 
 | Uç nokta | Gövde | Ne yapar |
 | :--- | :--- | :--- |
-| `/api/watches` | `origin`, `destination`, `target_budget_try`, `direct_budget_try`, `departure_date`, `return_date`, `trip_type`, `include_multimodal`, `trip` (trip-search ile aynı kurallar, JSON nesnesi olarak) | Takip ekler ve hemen tarar. `trip` verilmişse `target_budget_try` yan yol bütçesidir; verilmezse 0 (yan yol uyarısı yok). |
+| `/api/watches` | `origin`, `destination`, `target_budget_try`, `direct_budget_try`, `departure_date`, `return_date`, `trip_type`, `include_multimodal`, `trip` (trip-search ile aynı kurallar, JSON nesnesi olarak) | Takip ekler ve hemen tarar. `trip` verilmişse `target_budget_try` yan yol bütçesidir; verilmezse 0 (yan yol uyarısı yok). `include_multimodal` alanı yoksa açıktır; `true`/`false`, `"true"`/`"false"`, `"1"`/`"0"` veya `1`/`0` kabul edilir; `null`, `""` ve diğer her değer 400 döner. |
 | `/api/watches/delete` | `{ "id": "watch_…" }` | Takibi siler. |
 | `/api/tracker/scan-now` | — | Tüm aktif takipleri hemen tarar. |
 | `/api/alerts/clear` | — | Uyarı geçmişini temizler. |

@@ -1,18 +1,11 @@
 """Live rail schedules and fares from RegioJet's public JSON API (undocumented, no auth).
 
-Two entry points:
+Entry point: ``search(from_place, to_place, date_str, ...)`` works for any pair of places that
+RegioJet knows (cities, plus stations by name). It resolves both places through the public
+locations list and then calls the city-level route search.
 
-* ``get_schedules(from_station, to_station, ...)`` serves the station corridors in
-  ``LIVE_CORRIDORS`` only, through the station ids in ``REGIOJET_STATION_IDS``.
-  The Deutsche Bahn source (v6.db.transport.rest) is not used: its backend has been
-  shut off, so every request returns HTTP 503.
-* ``search(from_place, to_place, date_str, ...)`` works for any pair of places that
-  RegioJet knows (cities, plus stations by name). It resolves both places through the
-  public locations list and then calls the city-level route search.
-
-Every failure (network, HTTP error, bad JSON, unexpected shape) makes the public
-methods return ``None`` so the caller can fall back to the static timetable table in
-``rail_bus_provider``. An empty result is ``[]``.
+Every failure (network, HTTP error, bad JSON, unexpected shape) makes ``search`` return ``None``
+so the caller can fall back to its other sources. An empty result is ``[]``.
 """
 
 import dataclasses
@@ -39,7 +32,6 @@ logger = logging.getLogger(__name__)
 ROUTE_SEARCH_URL = "https://brn-ybus-pubapi.sa.cz/restapi/routes/search/simple"
 LOCATIONS_URL = "https://brn-ybus-pubapi.sa.cz/restapi/consts/locations"
 TIMEOUT_SECONDS = 8
-CACHE_TTL_SECONDS = 30 * 60
 SEARCH_CACHE_TTL_SECONDS = 30 * 60
 LOCATIONS_TTL_SECONDS = 24 * 60 * 60
 LOCATIONS_RETRY_SECONDS = 5 * 60
@@ -48,25 +40,6 @@ DEFAULT_TRANSFER_MODES: Tuple[str, ...] = ("TRAIN", "BUS")
 
 # Re-exported for callers and tests. The value and its meaning live in ``fx``.
 DEFAULT_EUR_TRY_RATE = fx.DEFAULT_EUR_TRY_RATE
-
-# Station name (as used by RailBusProvider) -> RegioJet station id.
-# Ids come from https://brn-ybus-pubapi.sa.cz/restapi/consts/locations.
-REGIOJET_STATION_IDS: Dict[str, int] = {
-    "Bratislava hl.st.": 1841058000,  # "Bratislava - MS" (Bratislava Hlavna stanica)
-    "Wien Hbf": 3741302011,           # "Vienna - Hbf"
-    "Praha hl.n.": 372825000,         # "Prague - MS" (Wilsonova 300/8, Praha hlavni nadrazi)
-    "Budapest Kelenföld": 5404232005,  # Budapest-Prague RegioJet trains depart here
-}
-
-# Corridors verified with train results on 2026-10-28 (see tests/fixtures/rail).
-# Budapest Keleti is absent: RegioJet has no train from Keleti (id 7063331001)
-# to Praha; Budapest-Prague trains depart Budapest Kelenföld (id 5404232005).
-LIVE_CORRIDORS = frozenset({
-    ("Bratislava hl.st.", "Praha hl.n."),
-    ("Wien Hbf", "Praha hl.n."),
-    ("Praha hl.n.", "Wien Hbf"),
-    ("Budapest Kelenföld", "Praha hl.n."),
-})
 
 # Cities RegioJet serves, by canonical name (airports.CITY_NAMES), and the name its locations list uses
 # where that differs. Zagreb and Graz are not in that list (RegioJet does not serve them), so they are
@@ -87,7 +60,6 @@ TURKISH_ALIASES: Dict[str, str] = {
     (turkish_name(city) or city): _regiojet_name(city) for city in _REGIOJET_CITIES
 }
 
-CacheKey = Tuple[str, str, str]
 SearchKey = Tuple[str, str, str, Tuple[str, ...]]
 
 _FOLD_MAP = str.maketrans({
@@ -385,12 +357,10 @@ class _Connection:
 class LiveRailProvider:
     """Fetches real train timetables and lowest fares from RegioJet, with a 30-minute cache.
 
-    Segments returned from ``get_schedules`` and ``search``:
+    Segments returned from ``search``:
       * ``is_estimated=False`` (times are real);
       * ``price_eur`` holds RegioJet's lowest fare in EUR and ``price_try`` is that
-        fare times ``eur_try_rate``;
-      * ``get_schedules`` only: when no fare is available, ``price_eur`` and ``price_try`` are None
-        (unknown, never 0) and ``price_is_estimated`` is True. ``RailBusProvider`` fills in the table price.
+        fare times ``eur_try_rate``. Connections without a published fare are skipped.
 
     ``eur_try_rate`` is the explicit constructor value when given, otherwise
     ``TRAVELPLAN_EUR_TRY`` when set, otherwise the live rate from ``fx``.
@@ -404,15 +374,12 @@ class LiveRailProvider:
         self,
         eur_try_rate: Optional[float] = None,
         timeout: float = TIMEOUT_SECONDS,
-        cache_ttl: float = CACHE_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
     ):
         self._fixed_rate: Optional[float] = None
         self.eur_try_rate = eur_try_rate if eur_try_rate is not None else fx.env_eur_try_rate()
         self.timeout = timeout
-        self.cache_ttl = cache_ttl
         self._clock = clock
-        self._cache: Dict[CacheKey, Tuple[float, List[ScheduledSegment]]] = {}
         self._search_cache: Dict[SearchKey, Tuple[float, List[_Connection]]] = {}
         self._cache_lock = threading.Lock()
         self._health = _Health()
@@ -420,11 +387,10 @@ class LiveRailProvider:
     def health_status(self) -> dict:
         """RegioJet service state: status unknown (no request yet), ok or error, plus request counters.
 
-        Only real requests count (corridor, search and locations); unsupported corridors, malformed
-        dates and unresolvable places make no request and change nothing. ``cached_searches`` is the
-        number of cached corridor days plus cached searches.
+        Only real requests count (search and locations); malformed dates and unresolvable places make
+        no request and change nothing. ``cached_searches`` is the number of cached searches.
         """
-        return self._health.snapshot(cached_searches=len(self._cache) + len(self._search_cache))
+        return self._health.snapshot(cached_searches=len(self._search_cache))
 
     @property
     def eur_try_rate(self) -> float:
@@ -435,37 +401,6 @@ class LiveRailProvider:
     @eur_try_rate.setter
     def eur_try_rate(self, value: Optional[float]) -> None:
         self._fixed_rate = float(value) if value is not None else None
-
-    def supports(self, from_station: str, to_station: str) -> bool:
-        return (from_station.strip(), to_station.strip()) in LIVE_CORRIDORS
-
-    def get_schedules(
-        self,
-        from_station: str,
-        to_station: str,
-        date_str: str,
-        earliest_dep_time: Optional[str] = None,
-    ) -> Optional[List[ScheduledSegment]]:
-        """Return live train segments, ``[]`` when none run, or ``None`` on any error or unsupported corridor."""
-        from_station = from_station.strip()
-        to_station = to_station.strip()
-        if not self.supports(from_station, to_station) or not _valid_date(date_str):
-            return None
-
-        key: CacheKey = (from_station, to_station, date_str)
-        day = self._cache_get(key)
-        if day is None:
-            day = self._fetch(from_station, to_station, date_str)
-            if day is None:
-                return None
-            self._cache[key] = (self._clock(), day)
-
-        # Copies, so callers may change segments without corrupting the cache.
-        result = [dataclasses.replace(seg) for seg in day]
-        if earliest_dep_time:
-            earliest = _minutes_of(earliest_dep_time)
-            result = [seg for seg in result if _minutes_of(seg.departure_time) >= earliest]
-        return result
 
     def search(
         self,
@@ -540,41 +475,6 @@ class LiveRailProvider:
             logger.exception("Could not check RegioJet place %r", place)
             return False
 
-    # -- station corridors -------------------------------------------------
-
-    def _cache_get(self, key: CacheKey) -> Optional[List[ScheduledSegment]]:
-        entry = self._cache.get(key)
-        if entry is None:
-            return None
-        stored_at, segments = entry
-        if self._clock() - stored_at > self.cache_ttl:
-            self._cache.pop(key, None)
-            return None
-        return segments
-
-    def _fetch(self, from_station: str, to_station: str, date_str: str) -> Optional[List[ScheduledSegment]]:
-        try:
-            url = self._build_url(from_station, to_station, date_str)
-            self._health.request()
-            payload = _get_json(url, self.timeout, headers={"X-Currency": "EUR"})
-            segments = self._parse(payload, from_station, to_station, date_str)
-        except (urllib.error.URLError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-            self._health.fail(
-                f"corridor {from_station} -> {to_station} on {date_str} failed: {exc}", _http_status(exc),
-            )
-            return None
-        self._health.ok()
-        return segments
-
-    @staticmethod
-    def _build_url(from_station: str, to_station: str, date_str: str) -> str:
-        datetime.strptime(date_str, "%Y-%m-%d")  # reject malformed dates before the request
-        return LiveRailProvider._search_url(
-            ("STATION", REGIOJET_STATION_IDS[from_station]),
-            ("STATION", REGIOJET_STATION_IDS[to_station]),
-            date_str,
-        )
-
     @staticmethod
     def _search_url(origin: Tuple[str, int], destination: Tuple[str, int], date_str: str) -> str:
         params = {
@@ -586,47 +486,6 @@ class LiveRailProvider:
             "departureDate": date_str,
         }
         return ROUTE_SEARCH_URL + "?" + urllib.parse.urlencode(params)
-
-    def _parse(self, payload: dict, from_station: str, to_station: str, date_str: str) -> List[ScheduledSegment]:
-        routes = payload["routes"]
-        if not isinstance(routes, list):
-            raise ValueError("routes is not a list")
-
-        segments: List[ScheduledSegment] = []
-        for route in routes:
-            dep_raw = route["departureTime"]
-            if not dep_raw.startswith(date_str):
-                continue  # the API also returns the following days
-            if route.get("transfersCount", 0) != 0 or set(route.get("vehicleTypes", [])) != {"TRAIN"}:
-                continue  # only direct trains; buses and transfers are other providers' job
-
-            dep = datetime.fromisoformat(dep_raw)
-            arr = datetime.fromisoformat(route["arrivalTime"])
-            duration = int((arr - dep).total_seconds() // 60)
-            if duration <= 0:
-                continue
-
-            price_eur = self._fare_eur(route)
-            seg = ScheduledSegment(
-                origin_station=from_station,
-                dest_station=to_station,
-                departure_time=dep.strftime("%H:%M"),
-                arrival_time=arr.strftime("%H:%M"),
-                duration_mins=duration,
-                price_try=round(price_eur * self.eur_try_rate, 2) if price_eur is not None else None,
-                operator=OPERATOR,
-                mode="train",
-                date=date_str,
-                is_estimated=False,
-                price_eur=price_eur,
-                price_is_estimated=price_eur is None,
-                # The corridor keys are the real station names (see REGIOJET_STATION_IDS).
-                origin_station_name=from_station,
-                dest_station_name=to_station,
-                vehicle_types=["train"],
-            )
-            segments.append(seg)
-        return segments
 
     @staticmethod
     def _fare_eur(route: dict) -> Optional[float]:

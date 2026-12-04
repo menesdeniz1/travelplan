@@ -1003,14 +1003,6 @@ class MapsBudgetTests(_GroundCase):
             "Vienna", "Budapest", _DATE, maps_budget=budget)
         self.assertEqual((budget.used, budget.denied), (0, 0))
 
-    def test_find_ground_next_shares_one_budget_across_both_days(self):
-        maps = _StubMaps(result=None)  # Maps answers nothing; each day still asks
-        budget = MapsBudget(1)
-        provider = RailBusProvider(airport_db=self.airports, timetable_maps_provider=maps)
-        date_used, segs = provider.find_ground_next("Lyon", "Geneva", _DATE, allow_estimate=False,
-                                                    maps_budget=budget)
-        self.assertEqual((date_used, segs), (_DATE, []))
-        self.assertEqual((budget.used, maps.refused), (1, 1))
 
 
 class AllowEstimateTests(_GroundCase):

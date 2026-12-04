@@ -105,15 +105,6 @@ class FakeGroundProvider:
     def find_ground_live(self, origin="", dest="", date_str="", **kwargs):
         return self.find_ground(origin, dest, date_str, **kwargs)
 
-    def find_ground_next(self, origin="", dest="", date_str="", **kwargs):
-        return self.find_ground(origin, dest, date_str, **kwargs)
-
-    def get_hub_connections(self, origin="", dest="", date_str="", **kwargs):
-        return self.find_ground(origin, dest, date_str, **kwargs)
-
-    def get_schedules(self, origin="", dest="", date_str="", **kwargs):
-        return self.find_ground(origin, dest, date_str, **kwargs)
-
     def ground_distance_km(self, *args, **kwargs):
         self.calls.append(("distance", args, kwargs))
         return 330.5
@@ -218,34 +209,22 @@ class ReplayInfrastructureTests(unittest.TestCase):
         segs = recorder.find_ground("Prague", "Vienna", "2026-10-28")
         dist = recorder.ground_distance_km("Prague", "Vienna")
         live = recorder.find_ground_live("Prague", "Vienna", "2026-10-28")
-        next_s = recorder.find_ground_next("Prague", "Vienna", "2026-10-28")
-        hubs = recorder.get_hub_connections("Prague", "Vienna", "2026-10-28")
-        sched = recorder.get_schedules("Prague", "Vienna", "2026-10-28")
 
         self.assertEqual(len(segs), 1)
         self.assertIsInstance(segs[0], ScheduledSegment)
         self.assertEqual(dist, 330.5)
         self.assertEqual(len(live), 1)
-        self.assertEqual(len(next_s), 1)
-        self.assertEqual(len(hubs), 1)
-        self.assertEqual(len(sched), 1)
 
         # Replay with strict mock
         strict_mock = mock.Mock()
         strict_mock.find_ground.side_effect = AssertionError("Underlying provider called!")
         strict_mock.find_ground_live.side_effect = AssertionError("Underlying provider called!")
-        strict_mock.find_ground_next.side_effect = AssertionError("Underlying provider called!")
-        strict_mock.get_hub_connections.side_effect = AssertionError("Underlying provider called!")
-        strict_mock.get_schedules.side_effect = AssertionError("Underlying provider called!")
         strict_mock.ground_distance_km.side_effect = AssertionError("Underlying provider called!")
 
         replayer = RecordReplayGroundProvider(provider=strict_mock, storage_dir=self.temp_dir, mode="replay")
         replayed_segs = replayer.find_ground("Prague", "Vienna", "2026-10-28")
         replayed_dist = replayer.ground_distance_km("Prague", "Vienna")
         replayed_live = replayer.find_ground_live("Prague", "Vienna", "2026-10-28")
-        replayed_next = replayer.find_ground_next("Prague", "Vienna", "2026-10-28")
-        replayed_hubs = replayer.get_hub_connections("Prague", "Vienna", "2026-10-28")
-        replayed_sched = replayer.get_schedules("Prague", "Vienna", "2026-10-28")
 
         self.assertEqual(len(replayed_segs), 1)
         self.assertIsInstance(replayed_segs[0], ScheduledSegment)
@@ -255,17 +234,11 @@ class ReplayInfrastructureTests(unittest.TestCase):
         self.assertEqual(replayed_segs[0].operator, "RegioJet")
         self.assertEqual(replayed_dist, 330.5)
         self.assertEqual(len(replayed_live), 1)
-        self.assertEqual(len(replayed_next), 1)
-        self.assertEqual(len(replayed_hubs), 1)
-        self.assertEqual(len(replayed_sched), 1)
 
         strict_mock.find_ground.assert_not_called()
         strict_mock.find_ground_live.assert_not_called()
-        strict_mock.find_ground_next.assert_not_called()
-        strict_mock.get_hub_connections.assert_not_called()
-        strict_mock.get_schedules.assert_not_called()
         strict_mock.ground_distance_km.assert_not_called()
-        self.assertEqual(replayer.stats()["replayed_calls"], 6)
+        self.assertEqual(replayer.stats()["replayed_calls"], 3)
 
     def test_ground_provider_replay_unrecorded_call(self):
         from travel_engine.replay import RecordReplayGroundProvider

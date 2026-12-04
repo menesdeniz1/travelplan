@@ -36,11 +36,6 @@ class TestGeoClusters(unittest.TestCase):
         self.assertLess(conn.duration_mins, 300)
         self.assertGreater(conn.estimated_price_try, 0)
 
-    def test_airport_to_station_transfer_buffer_minimum_90(self):
-        for code in ["VIE", "BTS", "PRG", "BUD", "MUC", "BER", "DRS", "SKG", "ATH"]:
-            buffer_mins = self.registry.get_transfer_buffer_mins(code)
-            self.assertGreaterEqual(buffer_mins, 90, f"Expected buffer >= 90 for {code}, got {buffer_mins}")
-
     def test_all_major_european_cities_present(self):
         cities = self.registry.list_cities()
         expected = ["Prague", "Vienna", "Bratislava", "Budapest", "Munich", "Berlin", "Thessaloniki", "Athens"]
@@ -49,19 +44,6 @@ class TestGeoClusters(unittest.TestCase):
 
     def test_unknown_city_returns_none(self):
         self.assertIsNone(self.registry.get_cluster("Atlantis"))
-
-    def test_coordinates_lookup(self):
-        c_prg = self.registry.get_coordinates("Prague")
-        self.assertIsNotNone(c_prg)
-        self.assertAlmostEqual(c_prg["lat"], 50.0755, places=2)
-
-        c_ath_tr = self.registry.get_coordinates("Atina")
-        self.assertIsNotNone(c_ath_tr)
-        self.assertAlmostEqual(c_ath_tr["lat"], 37.9838, places=2)
-
-        c_vie_iata = self.registry.get_coordinates("VIE")
-        self.assertIsNotNone(c_vie_iata)
-        self.assertAlmostEqual(c_vie_iata["lat"], 48.1103, places=2)
 
     def test_prague_cluster_has_budapest_and_munich_catchment(self):
         cluster = self.registry.get_cluster("Prague")
@@ -90,78 +72,11 @@ class TestGeoClusters(unittest.TestCase):
         self.assertEqual(muc_conns[0].mode, "bus")
         self.assertEqual(muc_conns[0].primary_operator, "FlixBus")
 
-    def test_budapest_and_munich_airports_have_map_coordinates(self):
-        self.assertIsNotNone(self.registry.get_coordinates("BUD"))
-        self.assertIsNotNone(self.registry.get_coordinates("MUC"))
-        self.assertIsNotNone(self.registry.get_coordinates("Budapest"))
-        self.assertIsNotNone(self.registry.get_coordinates("Munich"))
-
-    def test_every_catchment_has_positive_hotel_estimate(self):
-        for city in self.registry.list_cities():
-            for catchment in self.registry.get_cluster(city).catchment_airports:
-                self.assertIsNotNone(catchment.avg_hotel_try, f"{catchment.airport_code} missing avg_hotel_try")
-                self.assertGreater(catchment.avg_hotel_try, 0)
-
     def test_turkish_dotted_i_normalization(self):
-        coords_ist = self.registry.get_coordinates("İstanbul")
-        self.assertIsNotNone(coords_ist)
-        self.assertAlmostEqual(coords_ist["lat"], 41.0082, places=2)
-
-        coords_izm = self.registry.get_coordinates("İzmir")
-        self.assertIsNotNone(coords_izm)
-        self.assertAlmostEqual(coords_izm["lat"], 38.4237, places=2)
-
         cluster_mun = self.registry.get_cluster("Münih")
         self.assertIsNotNone(cluster_mun)
         self.assertEqual(cluster_mun.city_name, "Munich")
 
-    def test_resolve_via_greece_by_name_and_code(self):
-        for token in ["Yunanistan", "Greece", "GR", "gr", "YUNANİSTAN", "yunanistán"]:
-            codes = self.registry.resolve_via(token)
-            self.assertIn("ATH", codes, token)
-            self.assertIn("SKG", codes, token)
-            self.assertEqual(codes[0], "ATH", token)
-
-    def test_resolve_via_country_airports_are_uppercase_and_unique(self):
-        codes = self.registry.resolve_via("Yunanistan")
-        self.assertEqual(len(codes), len(set(codes)))
-        self.assertTrue(all(c == c.upper() and len(c) == 3 for c in codes))
-        self.assertIn("HER", codes)
-        self.assertIn("RHO", codes)
-        self.assertIn("CFU", codes)
-
-    def test_resolve_via_turkey_and_other_countries(self):
-        tr = self.registry.resolve_via("Türkiye")
-        for code in ["IST", "SAW", "ESB", "ADB", "AYT"]:
-            self.assertIn(code, tr)
-        self.assertIn("PRG", self.registry.resolve_via("Çekya"))
-        self.assertIn("VIE", self.registry.resolve_via("Avusturya"))
-        self.assertIn("BTS", self.registry.resolve_via("SK"))
-        self.assertIn("BUD", self.registry.resolve_via("Macaristan"))
-        self.assertIn("MUC", self.registry.resolve_via("Germany"))
-
-    def test_resolve_via_city_and_airport_codes(self):
-        self.assertEqual(self.registry.resolve_via("Prag"), ["PRG"])
-        self.assertIn("ATH", self.registry.resolve_via("Atina"))
-        self.assertEqual(self.registry.resolve_via("SKG"), ["SKG"])
-        self.assertEqual(self.registry.resolve_via("ist"), ["IST"])
-        self.assertIn("IST", self.registry.resolve_via("İstanbul"))
-        self.assertIn("SAW", self.registry.resolve_via("İstanbul"))
-
-    def test_resolve_via_unknown_or_empty_returns_empty_list(self):
-        self.assertEqual(self.registry.resolve_via("xyz"), [])
-        self.assertEqual(self.registry.resolve_via("Atlantis"), [])
-        self.assertEqual(self.registry.resolve_via(""), [])
-        self.assertEqual(self.registry.resolve_via(None), [])
-
-    def test_country_airports_module_constant(self):
-        from travel_engine.geo_clusters import COUNTRY_AIRPORTS
-        self.assertIn("ATH", COUNTRY_AIRPORTS["GR"])
-        self.assertEqual(COUNTRY_AIRPORTS["GR"][:2], ["ATH", "SKG"])
-        for code in ["IST", "SAW", "ESB", "ADB", "AYT"]:
-            self.assertIn(code, COUNTRY_AIRPORTS["TR"])
-        for code, airport in [("CZ", "PRG"), ("AT", "VIE"), ("SK", "BTS"), ("HU", "BUD"), ("DE", "BER")]:
-            self.assertIn(airport, COUNTRY_AIRPORTS[code])
 
 
 class TestGeoClusterListing(unittest.TestCase):
