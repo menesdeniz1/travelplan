@@ -62,7 +62,7 @@ Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir r
 - **Sadece gerçek veriler** (`real_data_only`): tahmini kara bacağı veya tahmini maliyet parçası içeren seçenekler çıkarılır (bkz. Kara yolu).
 - **Tek girişli Schengen** (`schengen_single_entry`): Schengen'de başlayan bir zincir bölgeden çıkıp yeniden giremez; dışarıda başlayan bir zincir bölgeye yalnızca bir kez girebilir. Aktarma havalimanı bilinmeyen aktarmalı uçuşlar bu kipte elenir.
 - **Ara durakta tarih** (`via_on_date`): belirtilen ara durakta belirli bir günde bulunma kuralı (`Yunanistan:2026-10-31`).
-- **Arama yöntemi:** zincirler en iyi önce (öncelik kuyruğu) aranır; kuyruğun anahtarı nihai puanın alt sınırıdır. Bir uçuş araması, o rotanın Google takvim fiyatı şimdiye kadarki en iyi puanın 1,3 katını aşıyorsa atlanır (doğrudan uçuşlarda atlanmaz). Ayrıntı: `travel_engine/route_engine.py` başındaki açıklama.
+- **Arama yöntemi:** zincirler en iyi önce (öncelik kuyruğu) aranır; kuyruğun anahtarı nihai puanın alt sınırıdır. Bir uçuş araması, o rotanın Google takvim fiyatı şimdiye kadarki en iyi puanın 1,3 katını aşıyorsa atlanır (doğrudan uçuşlarda atlanmaz). Ayrıntı: `travel_engine/route_engine/__init__.py` başındaki açıklama.
 
 ### Tur keşfi
 
@@ -361,7 +361,9 @@ docs/ARCHITECTURE.md          Mimari ve akışlar
 docs/examples/plan.md         Kabul örneği: eski seyahat planı (Gidiş 2 senaryosu)
 scripts/                      Windows ve macOS başlatma, otomatik başlatma; golden_record.py, bench_engine.py
 travel_engine/
-  route_engine.py             Rota motoru (zincir araması, bütçe, puanlama)
+  route_engine/               Rota motoru paketi (zincir araması, bütçe, puanlama); alt modüller:
+                              constants, timeutil, helpers, models, candidates, planning, chains, run,
+                              options, engine (harita: docs/ARCHITECTURE.md §4)
   tour_explore.py             Tur keşfi (aday şehirler üzerinden)
   google_budget.py            Süreç genelinde Google istek sınırı ve öncelik sınıfları
   observations.py             Gözlenen en düşük uçuş fiyatları
