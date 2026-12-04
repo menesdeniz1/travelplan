@@ -4,15 +4,15 @@ import logging
 import os
 import threading
 import time
+import unicodedata
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Dict, Sequence, Tuple
-from datetime import datetime, timedelta
 from travel_engine import fx
 from travel_engine.money import Money, original_price, price_field, try_money
 from travel_engine import ground_cache as ground_cache_module
-from travel_engine.airports import Airport, AirportDB, haversine_km
+from travel_engine.airports import Airport, AirportDB, _city_table_country, haversine_km
 from travel_engine.geo_clusters import GeoClusterRegistry
 
 from travel_engine.providers.base import FareHintSource, GroundSource, RouteScheduleSource
@@ -53,6 +53,15 @@ DAY_LAST_DEPARTURE_MINS = 23 * 60  # a page that reaches this departure is the l
 LIVE_WORKERS = 4                   # live sources asked at once for one pair (RegioJet, FlixBus, Trenitalia, Transitous)
 MEMO_MAX_ENTRIES = 512             # in-memory answers per provider (the persistent cache is larger)
 REGIOJET_SOURCE = "regiojet"       # cache key of the RegioJet whole-day answer (its segments are "live")
+
+# Places of the TR <-> GR/BG bus routes (obilet) that neither the airport data nor the shared city-centre table
+# (airports._city_table_country) knows: Thracian towns by their Turkish and local names, the Turkish name of
+# Burgas and the Istanbul bus terminal. Keys are lower-case and diacritic-free (see RailBusProvider._country_of).
+_LOCAL_PLACE_COUNTRIES: Dict[str, str] = {
+    "gumulcine": "GR", "komotini": "GR", "iskece": "GR", "xanthi": "GR",
+    "burgaz": "BG",
+    "esenler": "TR", "kesan": "TR",
+}
 
 
 @dataclass(frozen=True)
@@ -287,7 +296,6 @@ class RailBusProvider:
     ``trenitalia_provider``, ``timetable_provider`` (Transitous) and any ``ground_sources`` given, asked in
     that order (see ``_LIVE_SLOTS``); ``timetable_maps_provider`` (Google Maps) is the fallback source.
     ``bus_from_price_provider`` is a ``FareHintSource`` and ``obilet_schedule_provider`` a ``RouteScheduleSource``.
-    ``live_provider`` must also have RegioJet's ``supports``/``get_schedules`` for ``get_schedules``.
     """
 
     def __init__(
@@ -320,7 +328,7 @@ class RailBusProvider:
         self._stats_source_calls = Counter()
         self._stats_cache_hits = 0
         self._stats_maps_searches = 0
-        # Optional live source tried first for the corridors it supports; the table is the fallback.
+        # Optional RegioJet source for find_ground (the first live source of _LIVE_SLOTS).
         self.live_provider = live_provider
         # Optional FlixBus source for find_ground (any object with can_resolve, search and health_status).
         self.bus_provider = bus_provider
@@ -383,24 +391,6 @@ class RailBusProvider:
         m = total_mins % 60
         return f"{h:02d}:{m:02d}"
 
-    def get_schedules(
-        self,
-        from_station: str,
-        to_station: str,
-        date_str: str,
-        earliest_dep_time: Optional[str] = None
-    ) -> List[ScheduledSegment]:
-        key = (from_station.strip(), to_station.strip())
-        if key not in self._corridors:
-            return []
-
-        if self.live_provider is not None and self.live_provider.supports(*key):
-            live = self._live_schedules(key, date_str, earliest_dep_time)
-            if live:
-                return live
-
-        return self._table_segments(key, from_station, to_station, date_str, earliest_dep_time)
-
     def _table_segments(
         self,
         key: tuple,
@@ -440,47 +430,6 @@ class RailBusProvider:
 
         return segments
 
-    def _live_schedules(
-        self,
-        key: tuple,
-        date_str: str,
-        earliest_dep_time: Optional[str],
-    ) -> Optional[List[ScheduledSegment]]:
-        """Live segments with table prices filled in where no live fare exists; None means use the table."""
-        try:
-            live = self.live_provider.get_schedules(key[0], key[1], date_str, earliest_dep_time)
-        except Exception:  # the live source must never break the table path
-            logger.exception("Live rail provider failed for %s -> %s", key[0], key[1])
-            return None
-        if not live:
-            return None
-        table_price = self._corridors[key][3]
-        for seg in live:
-            seg.source = "live"
-            if seg.price_eur is None:
-                seg.price_try = table_price
-                seg.price_is_estimated = True
-        return live
-
-    def get_hub_connections(
-        self,
-        from_hub: str,
-        to_city: str,
-        date_str: str,
-        earliest_dep_time: Optional[str] = None
-    ) -> List[ScheduledSegment]:
-        connections = self.registry.get_transit_connections(from_hub, to_city)
-        results: List[ScheduledSegment] = []
-        for conn in connections:
-            schedules = self.get_schedules(
-                from_station=conn.station_from,
-                to_station=conn.station_to,
-                date_str=date_str,
-                earliest_dep_time=earliest_dep_time
-            )
-            results.extend(schedules)
-        return results
-
     # -- ground options between any two places (route engine entry point) --------
 
     def stats(self) -> Dict[str, Any]:
@@ -509,8 +458,8 @@ class RailBusProvider:
         """Train/bus options between two European places, sorted by departure.
 
         Works for one date only: ``earliest_dep_time`` filters that day's departures, and the
-        result is ``[]`` when nothing departs on ``date_str`` after that time. For the next-day
-        rollover use ``find_ground_next``.
+        result is ``[]`` when nothing departs on ``date_str`` after that time. The next-day rollover
+        is the route engine's job (``take_ground``).
 
         Priced live sources first: RegioJet (``source="live"``), FlixBus (``source="flixbus"``, when
         ``bus_provider`` is set), Trenitalia (``source="trenitalia"``, when ``trenitalia_provider`` is
@@ -602,44 +551,6 @@ class RailBusProvider:
         if found:
             self._attach_bus_from_prices(found, origin, dest, obilet)
         return found
-
-    def find_ground_next(
-        self,
-        from_place: str,
-        to_place: str,
-        date_str: str,
-        earliest_dep_time: Optional[str] = None,   # "HH:MM" local, applies to date_str only
-        from_coord: Optional[Tuple[float, float]] = None,
-        to_coord: Optional[Tuple[float, float]] = None,
-        max_results: int = 6,
-        max_road_km: float = 700.0,
-        allow_estimate: bool = True,
-        maps_budget: Optional[MapsBudget] = None,
-    ) -> Tuple[str, List[ScheduledSegment]]:
-        """``find_ground`` for ``date_str``, or for the next day from 00:00 when that day has none.
-
-        Returns ``(date_used, segments)``. ``date_used`` is ``date_str`` when segments were found
-        there, the following date when the rollover found them, and ``date_str`` with ``[]`` when
-        neither day has a connection. Only one rollover is tried. An unparsable date gives ``[]``.
-        Both calls share one ``maps_budget``.
-        """
-        try:
-            day = datetime.strptime(date_str, "%Y-%m-%d").date()
-        except (TypeError, ValueError):
-            return date_str, []
-
-        if maps_budget is None:
-            maps_budget = MapsBudget(self.maps_budget_limit)
-        options = dict(from_coord=from_coord, to_coord=to_coord, max_results=max_results,
-                       max_road_km=max_road_km, allow_estimate=allow_estimate, maps_budget=maps_budget)
-        segments = self.find_ground(from_place, to_place, date_str, earliest_dep_time, **options)
-        if segments:
-            return date_str, segments
-        next_date = (day + timedelta(days=1)).isoformat()
-        segments = self.find_ground(from_place, to_place, next_date, None, **options)
-        if segments:
-            return next_date, segments
-        return date_str, []
 
     def ground_distance_km(
         self,
@@ -890,27 +801,21 @@ class RailBusProvider:
         return _tagged(segments, "obilet_page"), True
 
     def _country_of(self, place: str, coord: Optional[Tuple[float, float]]) -> Optional[str]:
+        """ISO country of a place: its airport (``_place_airport``), then the shared city-centre table
+        (``airports._city_table_country``, any CITY_NAMES spelling), then ``_LOCAL_PLACE_COUNTRIES``, then
+        the obilet route slug. None when unknown."""
         ap = self._place_airport(place, coord)
         if ap is not None and getattr(ap, "country", None):
             return ap.country
 
+        country = _city_table_country(place)
+        if country:
+            return country
         name = (place or "").strip().lower()
-        # Direct fold removal of diacritics
-        import unicodedata
         folded = "".join(c for c in unicodedata.normalize("NFKD", name.replace("ı", "i").replace("İ", "i"))
                          if not unicodedata.combining(c))
-
-        if folded in {
-            "dedeagac", "alexandroupoli", "alexandroupolis", "selanik", "thessaloniki",
-            "atina", "athens", "gumulcine", "komotini", "iskece", "xanthi", "kavala"
-        }:
-            return "GR"
-        if folded in {
-            "sofya", "sofia", "filibe", "plovdiv", "burgaz", "burgas", "varna"
-        }:
-            return "BG"
-        if folded in {"istanbul", "esenler", "ankara", "izmir", "edirne", "canakkale", "bursa", "kesan"}:
-            return "TR"
+        if folded in _LOCAL_PLACE_COUNTRIES:
+            return _LOCAL_PLACE_COUNTRIES[folded]
 
         try:
             from travel_engine.providers.obilet_fares import route_slug

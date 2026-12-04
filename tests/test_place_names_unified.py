@@ -1459,19 +1459,17 @@ class OldTablesResolveAsBefore(unittest.TestCase):
                 self.assertEqual(sorted(a.iata for a in self.db.resolve(name)), codes)
 
     def test_geo_cluster_aliases(self):
-        for key, (cluster, via, coords) in OLD["geo_aliases"].items():
+        # The recorded via codes and coordinates belonged to resolve_via/get_coordinates (removed as dead code).
+        for key, (cluster, _via, _coords) in OLD["geo_aliases"].items():
             with self.subTest(key=key):
                 self.assertEqual(G.GeoClusterRegistry.CITY_ALIASES[key], OLD["geo_alias_table"][key])
                 got = self.reg.get_cluster(key)
                 self.assertEqual(got.city_name if got else None, cluster)
-                self.assertEqual(self.reg.resolve_via(key), via)
-                self.assertEqual(self.reg.get_coordinates(key), coords)
 
     def test_geo_country_names(self):
-        for key, (is_country, via) in OLD["geo_countries"].items():
+        for key, (is_country, _via) in OLD["geo_countries"].items():
             with self.subTest(key=key):
                 self.assertEqual(self.reg.is_country(key), is_country)
-                self.assertEqual(self.reg.resolve_via(key), via)
 
     def test_google_city_map_is_unchanged(self):
         self.assertEqual(GF.CITY_MAP, OLD["city_map"])
@@ -1558,9 +1556,6 @@ class NewlyRecognisedSpellings(unittest.TestCase):
         for name, cluster in NEW["geo_cluster"].items():
             with self.subTest(name=name):
                 self.assertEqual(self.reg.get_cluster(name).city_name, cluster)
-        for name, via in NEW["geo_via"].items():
-            with self.subTest(name=name):
-                self.assertEqual(self.reg.resolve_via(name), via)
         for name, is_country in NEW["geo_country"].items():
             with self.subTest(name=name):
                 self.assertEqual(self.reg.is_country(name), is_country)

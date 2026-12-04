@@ -7,7 +7,7 @@ from unittest import mock
 from travel_engine.price_history import PriceHistoryManager
 from travel_engine.providers import google_flights_provider as gfp
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
-from travel_engine.providers.rail_bus_provider import RailBusProvider, ScheduledSegment
+from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 
 class PriceHistoryEstimateTests(unittest.TestCase):
@@ -98,11 +98,6 @@ class ScheduledSegmentEstimateTests(unittest.TestCase):
         self.assertTrue(seg.is_estimated)
         self.assertTrue(seg.to_dict()["is_estimated"])
 
-    def test_provider_schedules_are_estimated(self):
-        schedules = RailBusProvider().get_schedules("Wien Hbf", "Praha hl.n.", "2026-10-25")
-        self.assertGreater(len(schedules), 0)
-        for seg in schedules:
-            self.assertTrue(seg.is_estimated)
 
 
 # MultiModalEstimateTests (old router segment flags) moved to tests/test_route_engine_ranking.py

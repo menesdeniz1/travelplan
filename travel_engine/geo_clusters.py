@@ -1,23 +1,12 @@
 import unicodedata
 from dataclasses import dataclass, field
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional, Tuple
 
 from travel_engine.airports import CITY_NAMES, city_spellings, country_names
 
-# Main commercial airports per country (IATA). Order matters: earlier codes are searched first
-# when a country is used as a via point, so the most useful hubs come first.
-COUNTRY_AIRPORTS: Dict[str, List[str]] = {
-    "GR": [
-        "ATH", "SKG", "HER", "RHO", "CFU", "CHQ", "JMK", "JTR", "KGS", "EFL", "ZTH", "PVK",
-        "KVA", "IOA", "MJT", "SMI", "JSI", "LXS", "AXD", "VOL", "KLX", "PAS", "JNX", "GPA",
-    ],
-    "TR": ["IST", "SAW", "ESB", "ADB", "AYT", "BJV", "DLM", "TZX", "GZT"],
-    "CZ": ["PRG", "BRQ", "OSR", "KLV", "PED"],
-    "AT": ["VIE", "SZG", "GRZ", "INN", "LNZ", "KLU"],
-    "SK": ["BTS", "KSC", "POV"],
-    "HU": ["BUD", "DEB", "PEV"],
-    "DE": ["FRA", "MUC", "BER", "DUS", "HAM", "CGN", "STR", "NUE", "DRS", "LEJ"],
-}
+# Countries whose names (Turkish, English) and 2-letter codes the registry recognises (see is_country).
+REGISTRY_COUNTRIES: Tuple[str, ...] = ("GR", "TR", "CZ", "AT", "SK", "HU", "DE")
+
 
 @dataclass
 class CatchmentAirport:
@@ -26,9 +15,6 @@ class CatchmentAirport:
     transfer_mode: str
     avg_duration_mins: int
     avg_price_try: float
-    # Rough per-night hotel price (TRY) in the catchment city, used when a night wait is spent there.
-    # Estimate only, not sourced from a live hotel feed.
-    avg_hotel_try: Optional[float] = None
 
 @dataclass
 class TransitConnection:
@@ -67,22 +53,11 @@ class GeoClusterRegistry:
         return "".join(mapping.get(c, c.lower()) for c in str(text).strip())
 
     # Derived from airports.CITY_NAMES: folded spelling (Turkish, local, English) -> canonical English name.
-    # Keyed by both ``_normalize_key`` (get_cluster, get_coordinates) and ``_fold_text`` (resolve_via).
+    # Keyed by both ``_normalize_key`` and ``_fold_text``; get_cluster looks names up by ``_normalize_key``.
     CITY_ALIASES: Dict[str, str] = {}
 
     def __init__(self):
         self._clusters: Dict[str, CityCluster] = {}
-        self._airport_buffers: Dict[str, int] = {
-            "VIE": 90,  # Schwechat terminal to Wien Hbf (transfer + buffer)
-            "BTS": 90,  # Bratislava airport to Hlavna stanica
-            "PRG": 90,  # Vaclav Havel airport to hl.n.
-            "BUD": 90,  # Budapest Liszt Ferenc to Keleti
-            "MUC": 90,  # Munich Airport to Hbf
-            "BER": 90,  # BER terminal to Hauptbahnhof
-            "DRS": 90,  # Dresden airport to Hbf
-            "SKG": 90,  # Thessaloniki airport to train station
-            "ATH": 90,  # Athens airport to Larissis station
-        }
         self._bootstrap_clusters()
 
     def _bootstrap_clusters(self):
@@ -92,12 +67,12 @@ class GeoClusterRegistry:
             primary_airport="PRG",
             main_train_station="Praha hlavní nádraží (hl.n.)",
             catchment_airports=[
-                CatchmentAirport("VIE", "Vienna", "train", 250, 750.0, avg_hotel_try=3600.0),
-                CatchmentAirport("BTS", "Bratislava", "train", 260, 650.0, avg_hotel_try=2200.0),
-                CatchmentAirport("DRS", "Dresden", "train", 140, 550.0, avg_hotel_try=2300.0),
-                CatchmentAirport("BER", "Berlin", "train", 270, 950.0, avg_hotel_try=3200.0),
-                CatchmentAirport("BUD", "Budapest", "train", 410, 1100.0, avg_hotel_try=2400.0),
-                CatchmentAirport("MUC", "Munich", "bus", 300, 800.0, avg_hotel_try=4200.0),
+                CatchmentAirport("VIE", "Vienna", "train", 250, 750.0),
+                CatchmentAirport("BTS", "Bratislava", "train", 260, 650.0),
+                CatchmentAirport("DRS", "Dresden", "train", 140, 550.0),
+                CatchmentAirport("BER", "Berlin", "train", 270, 950.0),
+                CatchmentAirport("BUD", "Budapest", "train", 410, 1100.0),
+                CatchmentAirport("MUC", "Munich", "bus", 300, 800.0),
             ],
             transit_connections=[
                 TransitConnection("VIE", "Prague", "train", 250, 750.0, "ÖBB Railjet / RegioJet", "Wien Hbf", "Praha hl.n."),
@@ -116,9 +91,9 @@ class GeoClusterRegistry:
             primary_airport="VIE",
             main_train_station="Wien Hauptbahnhof (Hbf)",
             catchment_airports=[
-                CatchmentAirport("BTS", "Bratislava", "train", 50, 380.0, avg_hotel_try=2200.0),
-                CatchmentAirport("BUD", "Budapest", "train", 155, 650.0, avg_hotel_try=2400.0),
-                CatchmentAirport("PRG", "Prague", "train", 250, 750.0, avg_hotel_try=2600.0),
+                CatchmentAirport("BTS", "Bratislava", "train", 50, 380.0),
+                CatchmentAirport("BUD", "Budapest", "train", 155, 650.0),
+                CatchmentAirport("PRG", "Prague", "train", 250, 750.0),
             ],
             transit_connections=[
                 TransitConnection("BTS", "Vienna", "train", 50, 380.0, "ÖBB / Slovak Rail", "Bratislava hl.st.", "Wien Hbf"),
@@ -133,8 +108,8 @@ class GeoClusterRegistry:
             primary_airport="BTS",
             main_train_station="Bratislava Hlavná Stanica",
             catchment_airports=[
-                CatchmentAirport("VIE", "Vienna", "train", 50, 380.0, avg_hotel_try=3600.0),
-                CatchmentAirport("BUD", "Budapest", "train", 140, 550.0, avg_hotel_try=2400.0),
+                CatchmentAirport("VIE", "Vienna", "train", 50, 380.0),
+                CatchmentAirport("BUD", "Budapest", "train", 140, 550.0),
             ],
             transit_connections=[
                 TransitConnection("VIE", "Bratislava", "train", 50, 380.0, "ÖBB / Slovak Rail", "Wien Hbf", "Bratislava hl.st."),
@@ -148,8 +123,8 @@ class GeoClusterRegistry:
             primary_airport="BUD",
             main_train_station="Budapest Keleti",
             catchment_airports=[
-                CatchmentAirport("VIE", "Vienna", "train", 155, 650.0, avg_hotel_try=3600.0),
-                CatchmentAirport("BTS", "Bratislava", "train", 140, 550.0, avg_hotel_try=2200.0),
+                CatchmentAirport("VIE", "Vienna", "train", 155, 650.0),
+                CatchmentAirport("BTS", "Bratislava", "train", 140, 550.0),
             ],
             transit_connections=[
                 TransitConnection("VIE", "Budapest", "train", 155, 650.0, "ÖBB Railjet", "Wien Hbf", "Budapest Keleti"),
@@ -163,9 +138,9 @@ class GeoClusterRegistry:
             primary_airport="MUC",
             main_train_station="München Hauptbahnhof",
             catchment_airports=[
-                CatchmentAirport("NUE", "Nuremberg", "train", 65, 450.0, avg_hotel_try=2800.0),
-                CatchmentAirport("STR", "Stuttgart", "train", 125, 650.0, avg_hotel_try=3500.0),
-                CatchmentAirport("SZG", "Salzburg", "train", 95, 520.0, avg_hotel_try=3800.0),
+                CatchmentAirport("NUE", "Nuremberg", "train", 65, 450.0),
+                CatchmentAirport("STR", "Stuttgart", "train", 125, 650.0),
+                CatchmentAirport("SZG", "Salzburg", "train", 95, 520.0),
             ],
             transit_connections=[
                 TransitConnection("NUE", "Munich", "train", 65, 450.0, "DB ICE", "Nürnberg Hbf", "München Hbf"),
@@ -180,8 +155,8 @@ class GeoClusterRegistry:
             primary_airport="BER",
             main_train_station="Berlin Hauptbahnhof",
             catchment_airports=[
-                CatchmentAirport("DRS", "Dresden", "train", 120, 500.0, avg_hotel_try=2300.0),
-                CatchmentAirport("LEJ", "Leipzig", "train", 75, 420.0, avg_hotel_try=2000.0),
+                CatchmentAirport("DRS", "Dresden", "train", 120, 500.0),
+                CatchmentAirport("LEJ", "Leipzig", "train", 75, 420.0),
             ],
             transit_connections=[
                 TransitConnection("DRS", "Berlin", "train", 120, 500.0, "DB EuroCity", "Dresden Hbf", "Berlin Hbf"),
@@ -195,8 +170,8 @@ class GeoClusterRegistry:
             primary_airport="SKG",
             main_train_station="Thessaloniki Railway Station",
             catchment_airports=[
-                CatchmentAirport("ATH", "Athens", "train", 260, 850.0, avg_hotel_try=2500.0),
-                CatchmentAirport("SOF", "Sofia", "bus", 300, 750.0, avg_hotel_try=1800.0),
+                CatchmentAirport("ATH", "Athens", "train", 260, 850.0),
+                CatchmentAirport("SOF", "Sofia", "bus", 300, 750.0),
             ],
             transit_connections=[
                 TransitConnection("ATH", "Thessaloniki", "train", 260, 850.0, "Hellenic Train", "Athens Larissis", "Thessaloniki"),
@@ -210,7 +185,7 @@ class GeoClusterRegistry:
             primary_airport="ATH",
             main_train_station="Athens Larissis Station",
             catchment_airports=[
-                CatchmentAirport("SKG", "Thessaloniki", "train", 260, 850.0, avg_hotel_try=2000.0),
+                CatchmentAirport("SKG", "Thessaloniki", "train", 260, 850.0),
             ],
             transit_connections=[
                 TransitConnection("SKG", "Athens", "train", 260, 850.0, "Hellenic Train", "Thessaloniki", "Athens Larissis"),
@@ -235,62 +210,6 @@ class GeoClusterRegistry:
             return []
         airport_upper = airport_code.strip().upper()
         return [c for c in cluster.transit_connections if c.from_id.upper() == airport_upper]
-
-    CITY_COORDINATES: Dict[str, Dict[str, float]] = {
-        "prague": {"lat": 50.0755, "lon": 14.4378},
-        "prg": {"lat": 50.1008, "lon": 14.2600},
-        "vienna": {"lat": 48.2082, "lon": 16.3738},
-        "vie": {"lat": 48.1103, "lon": 16.5697},
-        "bratislava": {"lat": 48.1486, "lon": 17.1077},
-        "bts": {"lat": 48.1700, "lon": 17.2127},
-        "budapest": {"lat": 47.4979, "lon": 19.0402},
-        "bud": {"lat": 47.4369, "lon": 19.2556},
-        "munich": {"lat": 48.1351, "lon": 11.5820},
-        "muc": {"lat": 48.3537, "lon": 11.7750},
-        "berlin": {"lat": 52.5200, "lon": 13.4050},
-        "ber": {"lat": 52.3667, "lon": 13.5033},
-        "dresden": {"lat": 51.0504, "lon": 13.7373},
-        "drs": {"lat": 51.1328, "lon": 13.7672},
-        "leipzig": {"lat": 51.3397, "lon": 12.3731},
-        "lej": {"lat": 51.4239, "lon": 12.2364},
-        "nuremberg": {"lat": 49.4521, "lon": 11.0767},
-        "nue": {"lat": 49.4987, "lon": 11.0780},
-        "stuttgart": {"lat": 48.7758, "lon": 9.1829},
-        "str": {"lat": 48.6899, "lon": 9.2220},
-        "salzburg": {"lat": 47.8095, "lon": 13.0550},
-        "szg": {"lat": 47.7933, "lon": 13.0044},
-        "thessaloniki": {"lat": 40.6401, "lon": 22.9444},
-        "skg": {"lat": 40.5197, "lon": 22.9709},
-        "athens": {"lat": 37.9838, "lon": 23.7275},
-        "ath": {"lat": 37.9364, "lon": 23.9445},
-        "sofia": {"lat": 42.6977, "lon": 23.3219},
-        "sof": {"lat": 42.6951, "lon": 23.4061},
-        "istanbul": {"lat": 41.0082, "lon": 28.9784},
-        "ist": {"lat": 41.2753, "lon": 28.7519},
-        "saw": {"lat": 40.8986, "lon": 29.3092},
-        "ankara": {"lat": 39.9334, "lon": 32.8597},
-        "esb": {"lat": 40.1281, "lon": 32.9951},
-        "izmir": {"lat": 38.4237, "lon": 27.1428},
-        "adb": {"lat": 38.2924, "lon": 27.1570},
-        "antalya": {"lat": 36.8969, "lon": 30.7133},
-        "ayt": {"lat": 36.8987, "lon": 30.8005},
-        "rome": {"lat": 41.9028, "lon": 12.4964},
-        "fco": {"lat": 41.8003, "lon": 12.2389},
-        "paris": {"lat": 48.8566, "lon": 2.3522},
-        "cdg": {"lat": 49.0097, "lon": 2.5479},
-        "london": {"lat": 51.5074, "lon": -0.1278},
-        "lhr": {"lat": 51.4700, "lon": -0.4543},
-    }
-
-    def get_coordinates(self, place_name_or_code: Optional[str]) -> Optional[Dict[str, float]]:
-        if not place_name_or_code:
-            return None
-        norm = self._normalize_key(place_name_or_code)
-        target = self.CITY_ALIASES.get(norm, norm).lower()
-        return self.CITY_COORDINATES.get(target) or self.CITY_COORDINATES.get(norm)
-
-    def get_transfer_buffer_mins(self, airport_code: str) -> int:
-        return max(90, self._airport_buffers.get(airport_code.strip().upper(), 90))
 
     def list_cities(self) -> List[str]:
         return list(self._clusters.keys())
@@ -319,37 +238,9 @@ class GeoClusterRegistry:
                     names.append(conn.station_from)
         return list(dict.fromkeys(names))
 
-    # Folded (ASCII, lowercase) country names -> ISO country code, for the countries of COUNTRY_AIRPORTS.
+    # Folded (ASCII, lowercase) country names -> ISO country code, for the countries of REGISTRY_COUNTRIES.
     # Derived from the country names in airports (filled in below the class).
     COUNTRY_NAMES: Dict[str, str] = {}
-
-    # Folded city names (English, lowercase) -> IATA codes for cities that are not cluster primaries
-    CITY_AIRPORTS: Dict[str, List[str]] = {
-        "istanbul": ["IST", "SAW"],
-        "ankara": ["ESB"],
-        "izmir": ["ADB"],
-        "antalya": ["AYT"],
-        "athens": ["ATH"],
-        "thessaloniki": ["SKG"],
-        "prague": ["PRG"],
-        "vienna": ["VIE"],
-        "bratislava": ["BTS"],
-        "budapest": ["BUD"],
-        "munich": ["MUC"],
-        "berlin": ["BER"],
-        "heraklion": ["HER"],
-        "crete": ["HER", "CHQ"],
-        "girit": ["HER", "CHQ"],
-        "rhodes": ["RHO"],
-        "rodos": ["RHO"],
-        "corfu": ["CFU"],
-        "korfu": ["CFU"],
-        "mykonos": ["JMK"],
-        "santorini": ["JTR"],
-        "kos": ["KGS"],
-        "kefalonia": ["EFL"],
-        "zakynthos": ["ZTH"],
-    }
 
     @classmethod
     def _fold_text(cls, text: str) -> str:
@@ -358,59 +249,18 @@ class GeoClusterRegistry:
         stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
         return cls._normalize_key(stripped)
 
-    def _known_airport_codes(self) -> set:
-        codes = set()
-        for airports in COUNTRY_AIRPORTS.values():
-            codes.update(airports)
-        for cluster in self._clusters.values():
-            codes.add(cluster.primary_airport)
-            codes.update(c.airport_code for c in cluster.catchment_airports)
-        codes.update(key.upper() for key in self.CITY_COORDINATES if len(key) == 3)
-        return codes
-
     def is_country(self, token: Optional[str]) -> bool:
         """True when the token is a country name or a 2-letter country code from this module's tables.
 
-        Only the registry's own tables are checked (``COUNTRY_NAMES`` and ``COUNTRY_AIRPORTS``).
+        Only the registry's own tables are checked (``COUNTRY_NAMES`` and ``REGISTRY_COUNTRIES``).
         Other countries are recognised by the airport data, see RailBusProvider.
         """
         raw = str(token or "").strip()
         if not raw:
             return False
-        if len(raw) == 2 and raw.upper() in COUNTRY_AIRPORTS:
+        if len(raw) == 2 and raw.upper() in REGISTRY_COUNTRIES:
             return True
         return self._fold_text(raw) in self.COUNTRY_NAMES
-
-    def resolve_via(self, token: Optional[str]) -> List[str]:
-        """Resolve a via token to IATA codes.
-
-        Accepts a country code ("GR"), a country name in Turkish or English ("Yunanistan", "Greece"),
-        a city name ("Atina", "Athens"), or an airport code ("ATH"). Matching ignores case and
-        diacritics. Returns uppercase codes, or [] when the token is unknown.
-        """
-        raw = str(token or "").strip()
-        if not raw:
-            return []
-        if len(raw) == 2 and raw.upper() in COUNTRY_AIRPORTS:
-            return list(COUNTRY_AIRPORTS[raw.upper()])
-
-        key = self._fold_text(raw)
-        if not key:
-            return []
-        country = self.COUNTRY_NAMES.get(key)
-        if country:
-            return list(COUNTRY_AIRPORTS[country])
-
-        english = self.CITY_ALIASES.get(key, key).lower()
-        if english in self.CITY_AIRPORTS:
-            return list(self.CITY_AIRPORTS[english])
-        cluster = self.get_cluster(raw)
-        if cluster:
-            return [cluster.primary_airport]
-
-        if len(raw) == 3 and raw.upper() in self._known_airport_codes():
-            return [raw.upper()]
-        return []
 
 
 def _derive_name_tables() -> None:
@@ -420,7 +270,7 @@ def _derive_name_tables() -> None:
         for name in city_spellings(canonical):
             reg.CITY_ALIASES.setdefault(reg._normalize_key(name), canonical)
             reg.CITY_ALIASES.setdefault(reg._fold_text(name), canonical)
-    for iso in COUNTRY_AIRPORTS:
+    for iso in REGISTRY_COUNTRIES:
         for name in country_names(iso):
             reg.COUNTRY_NAMES.setdefault(reg._fold_text(name), iso)
 

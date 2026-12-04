@@ -811,6 +811,23 @@ def _municipality_centre(city: str) -> Optional[Tuple[float, float]]:
     return None
 
 
+def airport_city_name(ap: Airport) -> Optional[str]:
+    """Turkish display name of the city an airport serves.
+
+    The airport's municipality (airports.csv, parentheses removed; each comma-separated part in turn, an
+    airport-town municipality such as "Balice" read as the city it serves) gives the city: its
+    ``turkish_name`` when it is in CITY_NAMES ("Rome" -> "Roma"), otherwise the first part as written
+    ("Bodrum"). None when the municipality is empty.
+    """
+    parts = [part.strip() for part in _PAREN_RE.sub("", ap.city or "").split(",")]
+    parts = [part for part in parts if part]
+    for part in parts:
+        name = turkish_name(_MUNICIPALITY_CITY.get(_norm(part)) or part)
+        if name:
+            return name
+    return parts[0] if parts else None
+
+
 def _metro_name(iata: str) -> Optional[str]:
     for name, codes in METRO_GROUPS.items():
         if iata in codes:

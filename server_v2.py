@@ -413,6 +413,25 @@ def _flag_field(raw: Dict[str, Any], name: str, label: str) -> Optional[bool]:
     raise ValueError(f"{label} için 0 veya 1 girin.")
 
 
+# The values a strict flag accepts: JSON true/false, the strings "true"/"false"/"1"/"0" and the numbers 1/0.
+_STRICT_FLAG_VALUES = {"true": True, "false": False, "1": True, "0": False}
+
+
+def _strict_flag_field(raw: Dict[str, Any], name: str, label: str, default: bool) -> bool:
+    """A flag with a documented contract: ``default`` when the field is absent; true/false, "true"/"false",
+    "1"/"0" or 1/0 when given. Anything else (null, "", "yes", 2, 1.0, ...) is a ValueError (400)."""
+    if name not in raw:
+        return default
+    value = raw[name]
+    if isinstance(value, bool):
+        return value
+    if type(value) is int and value in (0, 1):
+        return value == 1
+    if isinstance(value, str) and value in _STRICT_FLAG_VALUES:
+        return _STRICT_FLAG_VALUES[value]
+    raise ValueError(f"{label} için true, false, 1 veya 0 girin.")
+
+
 def _parse_via_on_date(raw_value: Any, via_codes: Optional[Any]) -> Optional[Dict[str, str]]:
     """Minimum stay on date per named stop: 'Yunanistan:2026-10-31;Selanik:2026-10-31' or dict."""
     if _blank(raw_value):
@@ -1182,10 +1201,8 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 departure_time_slot = payload.get("departure_time_slot", "all")
                 time_window_start = payload.get("time_window_start")
                 time_window_end = payload.get("time_window_end")
-                # "false"/"0" strings must turn multimodal off (bool("false") is True); missing means on
-                include_multimodal = _flag_field(payload, "include_multimodal", "Çok modlu arama")
-                if include_multimodal is None:
-                    include_multimodal = True
+                # Missing means on; "false"/"0" strings turn it off (bool("false") is True); null and "" are 400
+                include_multimodal = _strict_flag_field(payload, "include_multimodal", "Çok modlu arama", True)
 
                 # Optional trip rules; target_budget_try is then the side-route budget
                 trip_query = None

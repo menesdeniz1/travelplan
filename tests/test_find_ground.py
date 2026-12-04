@@ -372,48 +372,6 @@ class FindGroundStationNameTests(_GroundTestCase):
             self.assertEqual(seg.origin_station, "Milano")
 
 
-class FindGroundNextTests(_GroundTestCase):
-    def test_same_day_result_is_used_without_rollover(self):
-        date_used, segs = self._provider().find_ground_next(
-            "Wien Hbf", "Praha hl.n.", _DATE, "14:00", max_results=10)
-        self.assertEqual(date_used, _DATE)
-        self.assertEqual([s.departure_time for s in segs], ["14:00", "16:00", "18:00", "20:00"])
-        self.assertTrue(all(s.date == _DATE for s in segs))
-
-    def test_rolls_over_to_next_day_from_midnight_when_the_day_is_empty(self):
-        # The table's last departure is 20:00, so nothing is left after 20:01 on the given day.
-        self.assertEqual(self._provider().find_ground("Wien Hbf", "Praha hl.n.", _DATE, "20:01"), [])
-        date_used, segs = self._provider().find_ground_next(
-            "Wien Hbf", "Praha hl.n.", _DATE, "20:01", max_results=10)
-        self.assertEqual(date_used, "2026-10-29")
-        self.assertEqual([s.departure_time for s in segs],
-                         ["06:00", "08:00", "10:00", "12:00", "14:00", "16:00", "18:00", "20:00"])
-        self.assertTrue(all(s.date == "2026-10-29" for s in segs))
-
-    def test_rollover_crosses_the_year_end(self):
-        date_used, segs = self._provider().find_ground_next(
-            "Wien Hbf", "Praha hl.n.", "2026-12-31", "23:00")
-        self.assertEqual(date_used, "2027-01-01")
-        self.assertEqual(segs[0].departure_time, "06:00")
-        self.assertEqual(segs[0].date, "2027-01-01")
-
-    def test_rollover_for_distance_estimates(self):
-        date_used, segs = self._provider().find_ground_next(
-            "Milano", "Venezia", _DATE, "20:01", from_coord=MILANO, to_coord=VENEZIA)
-        self.assertEqual(date_used, "2026-10-29")
-        self.assertEqual(segs[0].departure_time, "06:00")
-        self.assertTrue(all(s.source == "estimate" and s.date == "2026-10-29" for s in segs))
-
-    def test_no_connection_on_either_day_keeps_the_given_date(self):
-        result = self._provider().find_ground_next(
-            "Milano", "Monza", _DATE, from_coord=(45.0, 9.0), to_coord=(45.01, 9.0))
-        self.assertEqual(result, (_DATE, []))
-
-    def test_malformed_date_gives_no_segments(self):
-        self.assertEqual(self._provider().find_ground_next("Wien Hbf", "Praha hl.n.", "28.10.2026"),
-                         ("28.10.2026", []))
-
-
 class CountryTokenTests(_GroundTestCase):
     def test_country_token_gives_no_options_and_no_live_request(self):
         live = _StubLive(search_result=[_live_seg("07:00", "10:00")])
@@ -422,7 +380,6 @@ class CountryTokenTests(_GroundTestCase):
                              ("Milano", "Germany"), ("Yunanistan", "Thessaloniki")]:
             with self.subTest(origin=origin, dest=dest):
                 self.assertEqual(provider.find_ground(origin, dest, _DATE), [])
-                self.assertEqual(provider.find_ground_next(origin, dest, _DATE), (_DATE, []))
         self.assertEqual(live.resolve_calls, [])
         self.assertEqual(live.search_calls, [])
 

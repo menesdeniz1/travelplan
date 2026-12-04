@@ -23,7 +23,9 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
 from ..money import ensure_flight_card_price, try_money
-from ..airports import METRO_GROUPS, CITY_CODES, AirportDB, _metro_name, haversine_km, turkish_name
+from ..airports import (
+    METRO_GROUPS, CITY_CODES, AirportDB, _metro_name, airport_city_name, haversine_km, turkish_name,
+)
 
 
 from ..flight_cache import (
@@ -801,22 +803,24 @@ def _build_city_map() -> Dict[str, Dict[str, str]]:
 CITY_MAP: Dict[str, Dict[str, str]] = _build_city_map()
 
 
-AIRPORT_CITIES = {
+# Layover labels: airport code -> Turkish label shown next to a layover airport (see _parse_flight_item).
+# These airports take the Turkish name of the city they serve from the shared place names
+# (airports.airport_city_name, AirportDB + CITY_NAMES).
+_DERIVED_LAYOVER_AIRPORTS: Tuple[str, ...] = (
+    "IST", "ESB", "ADB", "AYT", "BJV", "DLM", "TZX", "GZT", "GNY", "ASR", "DIY", "MAN", "BHX", "AMS",
+    "MUC", "BER", "DUS", "HAM", "STR", "BRU", "ZRH", "GVA", "BSL", "VIE", "WAW", "PRG", "BUD", "BGY",
+    "VCE", "BLQ", "NAP", "BCN", "MAD", "LIS", "OPO", "ATH", "SKG", "RHO", "BEG", "SOF", "OTP", "ZAG",
+    "SJJ", "SKP", "TIA", "LCA", "PFO", "CPH", "ARN", "OSL", "HEL", "DUB", "GYD", "TBS", "LED", "CAI",
+    "CMN", "RAK",
+)
+# Local exceptions, kept as written: airports outside airports.csv (most of the world beyond Europe), metro
+# airports labelled with their own name ("Londra Heathrow", "Sabiha Gökçen") and labels that differ from
+# the shared city name ("Köln", not "Kolonya"; "Valensiya", not "Valencia").
+_LAYOVER_LABEL_EXCEPTIONS: Dict[str, str] = {
     # Türkiye Hubs
-    "IST": "İstanbul",
     "SAW": "Sabiha Gökçen",
-    "ESB": "Ankara",
-    "ADB": "İzmir",
-    "AYT": "Antalya",
-    "BJV": "Bodrum",
-    "DLM": "Dalaman",
-    "TZX": "Trabzon",
     "ADA": "Adana",
-    "GZT": "Gaziantep",
-    "GNY": "Şanlıurfa",
-    "ASR": "Kayseri",
     "NAV": "Nevşehir Kapadokya",
-    "DIY": "Diyarbakır",
     # Western & Central Europe
     "CDG": "Paris CDG",
     "ORY": "Paris Orly",
@@ -825,62 +829,21 @@ AIRPORT_CITIES = {
     "LGW": "Londra Gatwick",
     "STN": "Londra Stansted",
     "LTN": "Londra Luton",
-    "MAN": "Manchester",
     "EDI": "Edinburgh",
-    "BHX": "Birmingham",
-    "AMS": "Amsterdam",
     "FRA": "Frankfurt",
-    "MUC": "Münih",
-    "BER": "Berlin",
-    "DUS": "Düsseldorf",
-    "HAM": "Hamburg",
     "CGN": "Köln",
-    "STR": "Stuttgart",
-    "BRU": "Brüksel",
     "CRL": "Brüksel Charleroi",
-    "ZRH": "Zürih",
-    "GVA": "Cenevre",
-    "BSL": "Basel",
-    "VIE": "Viyana",
-    "WAW": "Varşova",
     "KRK": "Krakow",
-    "PRG": "Prag",
-    "BUD": "Budapeşte",
     # Southern & Eastern Europe
     "FCO": "Roma Fiumicino",
     "CIA": "Roma Ciampino",
     "MXP": "Milano Malpensa",
     "LIN": "Milano Linate",
-    "BGY": "Bergamo",
-    "VCE": "Venedik",
-    "BLQ": "Bologna",
-    "NAP": "Napoli",
-    "BCN": "Barselona",
-    "MAD": "Madrid",
     "VLC": "Valensiya",
     "AGP": "Malaga",
     "SVQ": "Sevilla",
-    "LIS": "Lizbon",
-    "OPO": "Porto",
-    "ATH": "Atina",
-    "SKG": "Selanik",
     "HER": "Girit Kandiye",
-    "RHO": "Rodos",
-    "BEG": "Belgrad",
-    "SOF": "Sofya",
-    "OTP": "Bükreş",
-    "ZAG": "Zagreb",
-    "SJJ": "Saraybosna",
-    "SKP": "Üsküp",
-    "TIA": "Tiran",
-    "LCA": "Larnaka",
-    "PFO": "Baf",
     # Northern Europe
-    "CPH": "Kopenhag",
-    "ARN": "Stockholm",
-    "OSL": "Oslo",
-    "HEL": "Helsinki",
-    "DUB": "Dublin",
     # Middle East & Gulf
     "DOH": "Doha",
     "DXB": "Dubai",
@@ -897,13 +860,10 @@ AIRPORT_CITIES = {
     "MCT": "Maskat",
     "BEY": "Beyrut",
     # Caucasus, Russia & CIS
-    "GYD": "Bakü",
-    "TBS": "Tiflis",
     "EVN": "Erivan",
     "SVO": "Moskova Şeremetyevo",
     "DME": "Moskova Domodedovo",
     "VKO": "Moskova Vnukovo",
-    "LED": "St. Petersburg",
     "TAS": "Taşkent",
     "ALA": "Almatı",
     "NQZ": "Astana",
@@ -971,11 +931,8 @@ AIRPORT_CITIES = {
     "MEX": "Mexico City",
     "CUN": "Cancun",
     # Africa & South America
-    "CAI": "Kahire",
     "HRG": "Hurgada",
     "SSH": "Şarm El Şeyh",
-    "CMN": "Kazablanka",
-    "RAK": "Marakeş",
     "TUN": "Tunus",
     "ALG": "Cezayir",
     "JNB": "Johannesburg",
@@ -989,6 +946,17 @@ AIRPORT_CITIES = {
     "BOG": "Bogota",
     "LIM": "Lima",
 }
+
+
+def airport_city(code: str) -> str:
+    """Turkish label of a layover airport ("VIE" -> "Viyana", "LHR" -> "Londra Heathrow"); "" when unknown."""
+    label = _LAYOVER_LABEL_EXCEPTIONS.get(code)
+    if label is not None:
+        return label
+    if code not in _DERIVED_LAYOVER_AIRPORTS:
+        return ""
+    ap = AirportDB.load_default().get(code)
+    return (airport_city_name(ap) if ap is not None else None) or ""
 
 
 # ---------------------------------------------------------------------------
@@ -1939,7 +1907,7 @@ class GoogleFlightsProvider:
                     if m_lay:
                         code = m_lay.group(2)
                         if code not in ["IST", "SAW", "TRY"]:
-                            city = AIRPORT_CITIES.get(code, "")
+                            city = airport_city(code)
                             layover_raw = m_lay.group(1)
                             layover_info = f"{layover_raw} ({city})" if city else layover_raw
                             break
