@@ -964,11 +964,14 @@ def format_results(
     date: str,
     result: Dict[str, Any],
     limit: int = 3,
+    side_routes_failed: bool = False,
 ) -> str:
     """Telegram HTML for an /ara answer (always under 4000 characters).
 
     result is a TripPlanner.plan_trip result for the single date. Two sections: the cheapest direct
     option, then the side routes (every option that is not a direct flight, in the planner's order).
+    side_routes_failed: the side-route search failed (result has direct options only); the side-route
+    section says so instead of listing routes.
     """
     lines: List[str] = [
         f"🔎 <b>{_e(origin)} ➔ {_e(destination)}</b> · {_e(_display_date(date))}",
@@ -989,7 +992,9 @@ def format_results(
     lines.append("")
     routes = [o for o in (result.get("options") or [])
               if isinstance(o, dict) and o.get("kind") in SIDE_ROUTE_KINDS]
-    if not routes:
+    if side_routes_failed:
+        lines.append("🚆 Yan rota araması tamamlanamadı.")
+    elif not routes:
         lines.append("🚆 Yan rota bulunamadı.")
     else:
         lines.append("🚆 <b>Yan rota önerileri</b>")
@@ -997,9 +1002,11 @@ def format_results(
         shown = 0
         footer_len = 200  # room for the note and the "more routes" line
         body_len = sum(len(l) + 1 for l in lines)
+        cut_by_length = False
         for option in routes[: max(0, limit)]:
             block = _option_block(shown + 1, option, direct_price)
             if body_len + len(block) + footer_len > MAX_MESSAGE_CHARS:
+                cut_by_length = True
                 break
             lines.append(block)
             lines.append("")
@@ -1007,7 +1014,8 @@ def format_results(
             shown += 1
         remaining = len(routes) - shown
         if remaining > 0:
-            lines.append(f"… {remaining} rota daha (mesaj kısaltıldı)")
+            # "(mesaj kısaltıldı)" only when the length guard cut the list, not the display limit
+            lines.append(f"… {remaining} rota daha" + (" (mesaj kısaltıldı)" if cut_by_length else ""))
 
     lines.append("")
     lines.append(
@@ -1462,21 +1470,32 @@ class TelegramCommandBot:
                 f"🔎 Aranıyor: {_e(origin)} ➔ {_e(destination)} "
                 f"({_e(_display_date(travel_date))})… ~1 dk sürebilir"
             )
-            # The route engine with /gezi's defaults, on the single date. A failure propagates to
-            # handle_update, which sends the usual error message.
-            result = self.trip_planner.plan_trip(
-                origin,
-                destination,
-                [travel_date],
-                arrive_by=None,
-                via=None,
-                include_side_routes=True,
-                # Every option, not the first 10 by score: the side-route section must not depend on
-                # how many direct flights rank above the side routes.
-                max_results=ENGINE_MAX_RESULTS,
-                **_planner_options(command),
-            ) or {}
-            self._reply(format_results(origin, destination, travel_date, result))
+            # The route engine with /gezi's defaults, on the single date. If it fails, the search is
+            # retried once without side routes so the direct result still goes out; a second failure
+            # propagates to handle_update, which sends the usual error message.
+            def plan(include_side_routes: bool) -> Dict[str, Any]:
+                return self.trip_planner.plan_trip(
+                    origin,
+                    destination,
+                    [travel_date],
+                    arrive_by=None,
+                    via=None,
+                    include_side_routes=include_side_routes,
+                    # Every option, not the first 10 by score: the side-route section must not depend
+                    # on how many direct flights rank above the side routes.
+                    max_results=ENGINE_MAX_RESULTS,
+                    **_planner_options(command),
+                ) or {}
+
+            side_routes_failed = False
+            try:
+                result = plan(True)
+            except Exception:
+                logger.exception("/ara search failed; retrying without side routes")
+                result = plan(False)
+                side_routes_failed = True
+            self._reply(format_results(origin, destination, travel_date, result,
+                                       side_routes_failed=side_routes_failed))
         finally:
             self._search_lock.release()
 

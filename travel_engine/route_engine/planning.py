@@ -501,6 +501,10 @@ class _PlanningMixin:
         date landed, and only when arrive_by allows an arrival on the next day. The destination is searched
         by the same endpoints as the direct category, so a region (Crete: HER, CHQ) is searched by its own
         airport codes; a country destination keeps its single request.
+
+        Inside one date the queue is round-robin over the destination endpoints: every connection airport
+        (and far origin airport) gets its first endpoint before any gets its second, so a small budget is
+        not spent on all ends of the first few airports. With a single endpoint the order is unchanged.
         """
         if self.via or self.max_stops < 1:
             return []
@@ -515,12 +519,11 @@ class _PlanningMixin:
                 continue
             landed = {flight.to for (day, _frm), flights in self.flight_index.items() if day == date
                       for flight in flights}
-            for code in connect:
-                if code in landed and code not in dest_codes:
-                    out.extend(((code, code), dest_req, nxt) for dest_req in dest_reqs)
+            sources = [code for code in connect if code in landed and code not in dest_codes]
             # Overnight ground into a far origin candidate: its flights leave the next morning
-            for ap, _km in self.origin_far:
-                out.extend(((ap.iata, ap.iata), dest_req, nxt) for dest_req in dest_reqs)
+            sources += [ap.iata for ap, _km in self.origin_far]
+            for dest_req in dest_reqs:
+                out.extend(((code, code), dest_req, nxt) for code in sources)
         return out
 
     def plan_auto(self) -> None:

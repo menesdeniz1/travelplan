@@ -583,10 +583,13 @@ class GoogleMapsTransitProvider:
         earliest_dep_time: Optional[str] = None,
         from_coord: Optional[Tuple[float, float]] = None,
         to_coord: Optional[Tuple[float, float]] = None,
-        max_results: int = 6,
+        max_results: Optional[int] = 6,
         budget: Optional[Any] = None,
     ) -> Optional[List[ScheduledSegment]]:
-        """``budget`` (a ``MapsBudget`` or any object with ``take() -> bool``) is charged one unit per page
+        """``max_results=None`` means no cap on the options of the loaded pages (the pages loaded, and the
+        cache key, are the same as for a number).
+
+        ``budget`` (a ``MapsBudget`` or any object with ``take() -> bool``) is charged one unit per page
         load. When it refuses one, the answer is None, as for a failed lookup, but nothing is recorded as a
         failure and no page is loaded."""
         try:
@@ -635,7 +638,7 @@ class GoogleMapsTransitProvider:
         start_mins = _clock_minutes(start)
         if start_mins is None:
             return None
-        if max_results <= 0:
+        if max_results is not None and max_results <= 0:
             return []
         request_start = _hhmm(start_mins)
         key = (origin.casefold(), dest.casefold(), date_str, request_start)
@@ -649,7 +652,7 @@ class GoogleMapsTransitProvider:
             _cache_put(key, segments)
         earliest = _clock_minutes(earliest_dep_time) if earliest_dep_time else 0
         out = [replace(seg) for seg in segments if (_clock_minutes(seg.departure_time) or 0) >= (earliest or 0)]
-        return out[:max_results]
+        return out if max_results is None else out[:max_results]
 
     def _load(self, origin: str, dest: str, date_str: str, start: str,
               budget: Optional[Any] = None) -> Optional[List[ScheduledSegment]]:

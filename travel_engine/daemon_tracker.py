@@ -39,6 +39,24 @@ TRIP_QUERY_KEYS = (
 )
 TRIP_ICONS = {"flight": "✈️", "train": "🚆", "bus": "🚌"}
 
+# Search limits of a classic watch's multimodal check (_scan_classic_multimodal). The planner defaults
+# (20 flight searches, 2 stops) are for interactive searches; a background scan of every classic watch
+# keeps the Google load near the old router's few searches. Trip watches (trip_query) are not affected.
+CLASSIC_MM_FLIGHT_BUDGET = 6
+CLASSIC_MM_MAX_STOPS = 1
+
+# Process-wide: the "no trip planner" warning of the classic multimodal check is logged once.
+_NO_PLANNER_MM_WARNED = False
+
+
+def _warn_no_planner_mm_once() -> None:
+    """Warn, once per process, that classic watches' multimodal checks are skipped without a planner."""
+    global _NO_PLANNER_MM_WARNED
+    if _NO_PLANNER_MM_WARNED:
+        return
+    _NO_PLANNER_MM_WARNED = True
+    logger.warning("Multimodal check of classic watches skipped: no trip planner configured (logged once)")
+
 
 _EXTRA_LABELS = {
     "transfers": "transfer",
@@ -800,8 +818,12 @@ class DaemonTracker:
         # Check Multi-Modal opportunities if enabled for this watch: the route engine (through the
         # trip planner) on the departure date; the cheapest side route is the multimodal price.
         if getattr(watch, "include_multimodal", True):
-            if self.trip_planner is None:
-                logger.info(f"Multimodal check for {watch.id} skipped: no trip planner configured")
+            if watch.trip_type != "oneway":
+                # Side routes are one-way: comparing one with a round-trip price or budget is meaningless.
+                logger.info(f"Multimodal check for {watch.id} skipped: round-trip watch "
+                            f"(side routes are one-way only)")
+            elif self.trip_planner is None:
+                _warn_no_planner_mm_once()
             else:
                 try:
                     mm_triggered, mm_alert = self._scan_classic_multimodal(watch, dep_date, current_price)
@@ -832,7 +854,9 @@ class DaemonTracker:
     ) -> tuple[bool, Dict[str, Any] | None]:
         """Multimodal opportunity of a classic watch (no trip_query). Returns (triggered, alert or None).
 
-        Searches with the trip planner (route engine) on the departure date only. The multimodal price
+        Searches with the trip planner (route engine) on the departure date only, within
+        CLASSIC_MM_FLIGHT_BUDGET flight searches and CLASSIC_MM_MAX_STOPS stops. One-way watches only (the
+        caller skips round-trip watches). The multimodal price
         is the one the trip-watch path uses for side routes: the cheapest side route, with the same
         handling of options whose prices are unknown (_option_price). Alert rule, re-arm, claim and
         dedupe are the classic ones (last_mm_alert_price / last_mm_alert_at).
@@ -842,6 +866,8 @@ class DaemonTracker:
             origin=watch.origin,
             destination=watch.destination,
             depart_dates=[dep_date],
+            flight_search_budget=CLASSIC_MM_FLIGHT_BUDGET,
+            max_stops=CLASSIC_MM_MAX_STOPS,
         ) or {}
         mm_option = (plan.get("cheapest_side_route_priced") or plan.get("cheapest_side_route")
                      or plan.get("best_side_route"))
