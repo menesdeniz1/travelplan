@@ -2,6 +2,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import List, Dict, Optional
 
+from travel_engine.airports import CITY_NAMES, city_spellings, country_names
+
 # Main commercial airports per country (IATA). Order matters: earlier codes are searched first
 # when a country is used as a via point, so the most useful hubs come first.
 COUNTRY_AIRPORTS: Dict[str, List[str]] = {
@@ -64,23 +66,9 @@ class GeoClusterRegistry:
         }
         return "".join(mapping.get(c, c.lower()) for c in str(text).strip())
 
-    CITY_ALIASES = {
-        "prag": "Prague",
-        "viyana": "Vienna",
-        "atina": "Athens",
-        "selanik": "Thessaloniki",
-        "munih": "Munich",
-        "budapeste": "Budapest",
-        "berlin": "Berlin",
-        "bratislava": "Bratislava",
-        "istanbul": "Istanbul",
-        "ankara": "Ankara",
-        "izmir": "Izmir",
-        "antalya": "Antalya",
-        "roma": "Rome",
-        "londra": "London",
-        "sofya": "Sofia",
-    }
+    # Derived from airports.CITY_NAMES: folded spelling (Turkish, local, English) -> canonical English name.
+    # Keyed by both ``_normalize_key`` (get_cluster, get_coordinates) and ``_fold_text`` (resolve_via).
+    CITY_ALIASES: Dict[str, str] = {}
 
     def __init__(self):
         self._clusters: Dict[str, CityCluster] = {}
@@ -331,16 +319,9 @@ class GeoClusterRegistry:
                     names.append(conn.station_from)
         return list(dict.fromkeys(names))
 
-    # Folded (ASCII, lowercase) country names -> ISO country code
-    COUNTRY_NAMES: Dict[str, str] = {
-        "greece": "GR", "yunanistan": "GR", "hellas": "GR",
-        "turkey": "TR", "turkiye": "TR", "turkiye cumhuriyeti": "TR",
-        "czech republic": "CZ", "czechia": "CZ", "cekya": "CZ",
-        "austria": "AT", "avusturya": "AT",
-        "slovakia": "SK", "slovakya": "SK",
-        "hungary": "HU", "macaristan": "HU",
-        "germany": "DE", "almanya": "DE",
-    }
+    # Folded (ASCII, lowercase) country names -> ISO country code, for the countries of COUNTRY_AIRPORTS.
+    # Derived from the country names in airports (filled in below the class).
+    COUNTRY_NAMES: Dict[str, str] = {}
 
     # Folded city names (English, lowercase) -> IATA codes for cities that are not cluster primaries
     CITY_AIRPORTS: Dict[str, List[str]] = {
@@ -430,3 +411,18 @@ class GeoClusterRegistry:
         if len(raw) == 3 and raw.upper() in self._known_airport_codes():
             return [raw.upper()]
         return []
+
+
+def _derive_name_tables() -> None:
+    """Fill CITY_ALIASES and COUNTRY_NAMES from the shared place-name tables in airports."""
+    reg = GeoClusterRegistry
+    for canonical in CITY_NAMES:
+        for name in city_spellings(canonical):
+            reg.CITY_ALIASES.setdefault(reg._normalize_key(name), canonical)
+            reg.CITY_ALIASES.setdefault(reg._fold_text(name), canonical)
+    for iso in COUNTRY_AIRPORTS:
+        for name in country_names(iso):
+            reg.COUNTRY_NAMES.setdefault(reg._fold_text(name), iso)
+
+
+_derive_name_tables()

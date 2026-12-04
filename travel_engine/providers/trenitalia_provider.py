@@ -37,7 +37,7 @@ from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from travel_engine import fx
-from travel_engine.airports import AirportDB, _city_table_country
+from travel_engine.airports import AirportDB, _city_table_country, city_spellings, provider_name
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -76,12 +76,14 @@ _FOLD_MAP = str.maketrans({
 # Station words that win when a city has several stations (in this order).
 _PREFERRED_STATION_WORDS = ("centrale", "termini", "s lucia", "s m novella")
 
-# Names people write (Turkish, English) -> the Italian city name searched on lefrecce.it.
-_PLACE_ALIASES_RAW: Dict[str, str] = {
-    "Milan": "Milano", "Rome": "Roma", "Venedik": "Venezia", "Venice": "Venezia",
-    "Floransa": "Firenze", "Florence": "Firenze", "Naples": "Napoli", "Turin": "Torino",
-    "Genoa": "Genova", "Cenova": "Genova", "Ceneviz": "Genova", "Mestre": "Venezia",
+# Canonical city name (airports.CITY_NAMES) -> the Italian name searched on lefrecce.it. Every spelling of
+# these cities ("Venedik", "Venice", "Venezia") comes from CITY_NAMES.
+_TRENITALIA_NAMES: Dict[str, str] = {
+    "Milan": "Milano", "Rome": "Roma", "Venice": "Venezia", "Florence": "Firenze", "Naples": "Napoli",
+    "Turin": "Torino", "Genoa": "Genova",
 }
+# Places that are not spellings of a city but are searched as one: Mestre is the mainland part of Venice.
+_LOCAL_PLACES: Dict[str, str] = {"Mestre": "Venezia"}
 
 # Verified station ids (lefrecce.it locations search, captured 19 Oct 2026). A city key is the
 # folded query, so these skip the locations request. Every other place is looked up.
@@ -99,8 +101,25 @@ def _fold(text: str) -> str:
     return " ".join("".join(ch if ch.isalnum() else " " for ch in text).split())
 
 
-# Folded alias -> the Italian name sent to the locations search (e.g. "venedik" -> "Venezia").
-_ALIASES: Dict[str, str] = {_fold(k): v for k, v in _PLACE_ALIASES_RAW.items()}
+_LOCAL_PLACE_KEYS: Dict[str, str] = {_fold(k): v for k, v in _LOCAL_PLACES.items()}
+
+
+def _query_name(text: str) -> str:
+    """The Italian name sent to the locations search ("Venedik" -> "Venezia"); other places as written."""
+    local = _LOCAL_PLACE_KEYS.get(_fold(text))
+    if local is not None:
+        return local
+    return provider_name(text, _TRENITALIA_NAMES)
+
+
+# Folded name -> Italian name for the cities above (every spelling) and the local places.
+_ALIASES: Dict[str, str] = {
+    _fold(spelling): italian
+    for city, italian in _TRENITALIA_NAMES.items()
+    for spelling in city_spellings(city)
+    if _fold(spelling) != _fold(italian)
+}
+_ALIASES.update(_LOCAL_PLACE_KEYS)
 
 # Country codes whose places may be searched on lefrecce.it. San Marino and Vatican City have no airports,
 # so their names are listed in _MICROSTATE_NAMES instead of being looked up in AirportDB.
@@ -122,7 +141,7 @@ _ITALIAN_TOWNS: Tuple[str, ...] = (
     "Sanremo", "Ventimiglia", "Imperia", "Chiavari", "Bologna", "Firenze", "Pisa", "Bari", "Lecce",
     "Cagliari", "Catania", "Palermo", "Genova", "Torino", "Milano", "Roma", "Napoli", "Venezia",
 )
-# Folded names that are Italian with no lookup: every alias (all of them name Italian cities), the
+# Folded names that are Italian with no lookup: every spelling above (all of them name Italian cities), the
 # Italian spellings they map to, the seeded cities, the station towns and the microstates.
 _ITALIAN_NAMES: frozenset = frozenset(
     set(_ALIASES) | {_fold(v) for v in _ALIASES.values()} | set(_KNOWN_CITY_STATIONS)
@@ -556,7 +575,7 @@ class TrenitaliaProvider:
         text = str(place or "").strip()
         if not text or not is_italian_place(text):
             return None  # other countries never reach lefrecce.it
-        query = _ALIASES.get(_fold(text), text)
+        query = _query_name(text)
         city_fold = _fold(query)
         if not city_fold:
             return None

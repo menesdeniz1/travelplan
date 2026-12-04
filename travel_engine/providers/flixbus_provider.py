@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
 from travel_engine import fx
-from travel_engine.airports import AirportDB
+from travel_engine.airports import AirportDB, provider_name
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -74,20 +74,9 @@ _FOLD_MAP = str.maketrans({
     "ı": "i", "ł": "l", "đ": "d", "ø": "o", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th",
 })
 
-# Place names as people write them (Turkish and other local forms) -> the English name that
-# FlixBus's autocomplete knows. Keys are folded with ``_fold`` at import time.
-_PLACE_ALIASES_RAW: Dict[str, str] = {
-    "Milano": "Milan", "Venedik": "Venice", "Venezia": "Venice", "Roma": "Rome",
-    "Napoli": "Naples", "Floransa": "Florence", "Atina": "Athens", "Selanik": "Thessaloniki",
-    "Solun": "Thessaloniki", "Sofya": "Sofia", "Sofija": "Sofia", "Belgrad": "Belgrade",
-    "Beograd": "Belgrade", "Viyana": "Vienna", "Wien": "Vienna", "Prag": "Prague",
-    "Praha": "Prague", "Münih": "Munich", "München": "Munich", "Budapeşte": "Budapest",
-    "Varşova": "Warsaw", "Warschau": "Warsaw", "Krakov": "Krakow", "Kraków": "Krakow",
-    "Krakau": "Krakow", "Cenevre": "Geneva", "Genf": "Geneva", "Brüksel": "Brussels",
-    "Bruxelles": "Brussels", "Lizbon": "Lisbon", "Lisboa": "Lisbon", "Köln": "Cologne",
-    "Bükreş": "Bucharest", "Üsküp": "Skopje", "Priştine": "Pristina", "Saraybosna": "Sarajevo",
-}
-_ALIASES: Dict[str, str] = {}
+# Canonical city name (airports.CITY_NAMES) -> the name FlixBus's autocomplete knows, where they differ.
+# Empty today: FlixBus uses the English names. Turkish and local spellings come from CITY_NAMES.
+_FLIXBUS_NAMES: Dict[str, str] = {}
 
 
 def _fold(text: str) -> str:
@@ -97,7 +86,9 @@ def _fold(text: str) -> str:
     return " ".join("".join(ch if ch.isalnum() else " " for ch in text).split())
 
 
-_ALIASES.update({_fold(k): v for k, v in _PLACE_ALIASES_RAW.items()})
+def _query_name(raw: str) -> str:
+    """The name sent to the autocomplete for a place ("Münih" -> "Munich"); unknown places as written."""
+    return provider_name(raw, _FLIXBUS_NAMES)
 
 
 def _min_interval_from_env() -> float:
@@ -497,7 +488,7 @@ class FlixBusProvider:
         key = _fold(raw)
         if not key:
             return []
-        query = _ALIASES.get(key, raw)
+        query = _query_name(raw)
         qkey = _fold(query)
         if _island_without_bus_service(query):
             return []  # no autocomplete request for an island that FlixBus cannot reach

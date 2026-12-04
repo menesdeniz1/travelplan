@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime, time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from travel_engine.airports import canonical_city, turkish_name
+
 TOUR_CITIES: Tuple[str, ...] = (
     "Budapeşte",
     "Krakov",
@@ -32,60 +34,33 @@ TOUR_CITIES: Tuple[str, ...] = (
     "Belgrad",
 )
 
-_CITY_ALIASES: Dict[str, str] = {
-    "katoviçe": "Katowice",
-    "katovice": "Katowice",
-    "krakov": "Krakow",
-    "budapeşte": "Budapest",
-    "viyana": "Vienna",
-    "varşova": "Warsaw",
-    "wrocław": "Wroclaw",
-    "münih": "Munich",
-    "bükreş": "Bucharest",
-    "venedik": "Venice",
-    "atina": "Athens",
-    "prag": "Prague",
+# Airport codes and airport municipalities that stand for a city in the nights display. Not spellings
+# of the city (those come from airports.CITY_NAMES), so they are kept here.
+_AIRPORT_PLACES: Dict[str, str] = {
+    "spata-artemida": "Athens",
+    "spata": "Athens",
+    "ath": "Athens",
+    "ist": "Istanbul",
+    "saw": "Istanbul",
 }
 
-_CANONICAL_NAMES: Dict[str, str] = {
-    c.lower(): c for c in TOUR_CITIES
-}
-_CANONICAL_NAMES.update({
-    "katowice": "Katoviçe",
-    "krakow": "Krakov",
-    "cracow": "Krakov",
-    "budapest": "Budapeşte",
-    "vienna": "Viyana",
-    "wien": "Viyana",
-    "warsaw": "Varşova",
-    "wroclaw": "Wrocław",
-    "munich": "Münih",
-    "münchen": "Münih",
-    "bucharest": "Bükreş",
-    "venice": "Venedik",
-    "venezia": "Venedik",
-    "milan": "Milano",
-    "milano": "Milano",
-    "rome": "Roma",
-    "naples": "Napoli",
-    "sofia": "Sofya",
-    "belgrade": "Belgrad",
-    "athens": "Atina",
-    "spata-artemida": "Atina",
-    "spata": "Atina",
-    "ath": "Atina",
-    "ist": "İstanbul",
-    "saw": "İstanbul",
-    "prague": "Prag",
-    "praha": "Prag",
-})
+
+def _english_name(place: Any) -> Optional[str]:
+    """Canonical English name of a city given by any known spelling ("Katoviçe" -> "Katowice"), or None."""
+    if not place or not isinstance(place, str):
+        return None
+    return canonical_city(place)
 
 
 def _canonical_place(raw: Any) -> str:
+    """Turkish display name of a place ("Vienna", "Wien" -> "Viyana"); unknown names are returned stripped."""
     if not raw or not isinstance(raw, str):
         return str(raw or "")
     text = raw.strip()
-    return _CANONICAL_NAMES.get(text.lower(), text)
+    city = _AIRPORT_PLACES.get(text.lower()) or canonical_city(text)
+    if city is None:
+        return text
+    return turkish_name(city) or text
 
 
 def _get_coord(db: Any, place: str) -> Optional[Tuple[float, float]]:
@@ -100,7 +75,7 @@ def _get_coord(db: Any, place: str) -> Optional[Tuple[float, float]]:
                 return c
         except Exception:
             pass
-        alt = _CITY_ALIASES.get(place.lower())
+        alt = _english_name(place)
         if alt:
             try:
                 c = db.city_center(alt)
@@ -168,10 +143,10 @@ def default_candidates(
 
     # Build exclusion set for origin and destination (names, aliases and IATA codes)
     exclude: set[str] = {origin.lower(), dest.lower()}
-    if origin.lower() in _CITY_ALIASES:
-        exclude.add(_CITY_ALIASES[origin.lower()].lower())
-    if dest.lower() in _CITY_ALIASES:
-        exclude.add(_CITY_ALIASES[dest.lower()].lower())
+    for name in (origin, dest):
+        english = _english_name(name)
+        if english:
+            exclude.add(english.lower())
 
     if db is not None and hasattr(db, "resolve"):
         try:
@@ -187,7 +162,7 @@ def default_candidates(
     scored: List[Tuple[float, str]] = []
     for city in TOUR_CITIES:
         city_low = city.lower()
-        if city_low in exclude or _CITY_ALIASES.get(city_low, "").lower() in exclude:
+        if city_low in exclude or (_english_name(city) or "").lower() in exclude:
             continue
         c_coord = _get_coord(db, city)
         if c_coord is None:

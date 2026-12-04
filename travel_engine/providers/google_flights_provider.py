@@ -22,7 +22,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
-from ..airports import METRO_GROUPS, CITY_CODES, AirportDB, _metro_name, haversine_km
+from ..airports import METRO_GROUPS, CITY_CODES, AirportDB, _metro_name, haversine_km, turkish_name
 
 
 from ..flight_cache import (
@@ -764,54 +764,40 @@ def duration_too_long_for_nonstop(duration: Any, airport_pair: Optional["re.Matc
     return hours > limit
 
 
-CITY_MAP = {
-    "istanbul": {"query": "Istanbul", "iata": "ista"},
-    "ist": {"query": "Istanbul", "iata": "ista"},
-    "saw": {"query": "Sabiha Gokcen", "iata": "saw"},
-    "atina": {"query": "Athens", "iata": "ath"},
-    "athens": {"query": "Athens", "iata": "ath"},
-    "ath": {"query": "Athens", "iata": "ath"},
-    "prag": {"query": "Prague", "iata": "prg"},
-    "prague": {"query": "Prague", "iata": "prg"},
-    "prg": {"query": "Prague", "iata": "prg"},
-    "roma": {"query": "Rome", "iata": "rome"},
-    "rome": {"query": "Rome", "iata": "rome"},
-    "londra": {"query": "London", "iata": "lond"},
-    "london": {"query": "London", "iata": "lond"},
-    "paris": {"query": "Paris", "iata": "pari"},
-    "tokyo": {"query": "Tokyo", "iata": "tyoa"},
-    "viyana": {"query": "Vienna", "iata": "vie"},
-    "vienna": {"query": "Vienna", "iata": "vie"},
-    "amsterdam": {"query": "Amsterdam", "iata": "ams"},
-    "berlin": {"query": "Berlin", "iata": "ber"},
-    "ankara": {"query": "Ankara", "iata": "esb"},
-    "antalya": {"query": "Antalya", "iata": "ayt"},
-    "izmir": {"query": "Izmir", "iata": "adb"},
-    "madrid": {"query": "Madrid", "iata": "mad"},
-    "barselona": {"query": "Barcelona", "iata": "bcn"},
-    "barcelona": {"query": "Barcelona", "iata": "bcn"},
-    "dubai": {"query": "Dubai", "iata": "dxb"},
-    "new york": {"query": "New York", "iata": "nyca"},
-    "moskova": {"query": "Moscow", "iata": "mowa"},
-    "moscow": {"query": "Moscow", "iata": "mowa"},
-    "baku": {"query": "Baku", "iata": "gyd"},
-    "tiflis": {"query": "Tbilisi", "iata": "tbs"},
-    "tbilisi": {"query": "Tbilisi", "iata": "tbs"},
-    "singapur": {"query": "Singapore", "iata": "sin"},
-    "singapore": {"query": "Singapore", "iata": "sin"},
-    "bangkok": {"query": "Bangkok", "iata": "bkk"},
-    "seul": {"query": "Seoul", "iata": "sela"},
-    "seoul": {"query": "Seoul", "iata": "sela"},
-    "pekin": {"query": "Beijing", "iata": "bjsa"},
-    "beijing": {"query": "Beijing", "iata": "bjsa"},
-    "los angeles": {"query": "Los Angeles", "iata": "laxa"},
-    "chicago": {"query": "Chicago", "iata": "chia"},
-    "miami": {"query": "Miami", "iata": "mia"},
-    "san francisco": {"query": "San Francisco", "iata": "sfo"},
-    "toronto": {"query": "Toronto", "iata": "ytoa"},
-    "kahire": {"query": "Cairo", "iata": "cai"},
-    "cairo": {"query": "Cairo", "iata": "cai"},
+# Fallback for places AirportDB does not know: Google's search text and place code per canonical city.
+# Only these Google-specific names live here; the Turkish spellings come from airports.CITY_NAMES.
+_GOOGLE_PLACES: Dict[str, Tuple[str, str]] = {
+    "Istanbul": ("Istanbul", "ista"), "Athens": ("Athens", "ath"), "Prague": ("Prague", "prg"),
+    "Rome": ("Rome", "rome"), "London": ("London", "lond"), "Paris": ("Paris", "pari"),
+    "Tokyo": ("Tokyo", "tyoa"), "Vienna": ("Vienna", "vie"), "Amsterdam": ("Amsterdam", "ams"),
+    "Berlin": ("Berlin", "ber"), "Ankara": ("Ankara", "esb"), "Antalya": ("Antalya", "ayt"),
+    "Izmir": ("Izmir", "adb"), "Madrid": ("Madrid", "mad"), "Barcelona": ("Barcelona", "bcn"),
+    "Dubai": ("Dubai", "dxb"), "New York": ("New York", "nyca"), "Moscow": ("Moscow", "mowa"),
+    "Baku": ("Baku", "gyd"), "Tbilisi": ("Tbilisi", "tbs"), "Singapore": ("Singapore", "sin"),
+    "Bangkok": ("Bangkok", "bkk"), "Seoul": ("Seoul", "sela"), "Beijing": ("Beijing", "bjsa"),
+    "Los Angeles": ("Los Angeles", "laxa"), "Chicago": ("Chicago", "chia"), "Miami": ("Miami", "mia"),
+    "San Francisco": ("San Francisco", "sfo"), "Toronto": ("Toronto", "ytoa"), "Cairo": ("Cairo", "cai"),
 }
+# Airport-code keys of the fallback table.
+_GOOGLE_CODE_KEYS: Dict[str, Tuple[str, str]] = {
+    "ist": ("Istanbul", "ista"), "saw": ("Sabiha Gokcen", "saw"), "ath": ("Athens", "ath"),
+    "prg": ("Prague", "prg"),
+}
+
+
+def _build_city_map() -> Dict[str, Dict[str, str]]:
+    """Folded name (canonical and Turkish) or airport code -> {"query": search text, "iata": place code}."""
+    table: Dict[str, Dict[str, str]] = {}
+    for canonical, (query, code) in _GOOGLE_PLACES.items():
+        for name in (canonical, turkish_name(canonical)):
+            if name:
+                table[normalize_turkish(name).strip().lower()] = {"query": query, "iata": code}
+    for key, (query, code) in _GOOGLE_CODE_KEYS.items():
+        table[key] = {"query": query, "iata": code}
+    return table
+
+
+CITY_MAP: Dict[str, Dict[str, str]] = _build_city_map()
 
 
 AIRPORT_CITIES = {
