@@ -19,7 +19,9 @@ from unittest import mock
 
 from tests.test_faz0_alert_rearm import _Base as _TripBase
 from tests.test_multimodal_daemon import SIDE_SEGMENTS, SIDE_TABLE, DirectProvider, RecordingNotifier
-from tests.test_route_engine import DAY, flight, make_engine
+from dataclasses import replace
+
+from tests.test_route_engine import DAY, FakeCosts, flight, make_engine, seg
 from travel_engine import daemon_tracker
 from travel_engine.daemon_tracker import DaemonTracker
 from travel_engine.notifier import ALERT_LIMIT, AlertNotifier
@@ -46,6 +48,8 @@ class _Classic(unittest.TestCase):
     """Classic watch with the real route engine; the direct (Google) price comes from DirectProvider."""
 
     TABLE = {**SIDE_TABLE, **RETURN_TABLE}
+    SEGMENTS = SIDE_SEGMENTS
+    COSTS = None    # a FakeCosts subclass, or None for FakeCosts
 
     def setUp(self):
         env_patch = mock.patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "", "TELEGRAM_CHAT_ID": ""})
@@ -55,7 +59,8 @@ class _Classic(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmpdir, True)
         self.tracker = PriceTracker(storage_path=os.path.join(self.tmpdir, "watches.json"))
         self.direct = DirectProvider(9000.0)
-        self.engine, self.engine_flights, _, _ = make_engine(self.TABLE, SIDE_SEGMENTS)
+        self.engine, self.engine_flights, _, _ = make_engine(
+            self.TABLE, self.SEGMENTS, costs=self.COSTS() if self.COSTS else None)
         self.planner = TripPlanner(self.engine_flights, route_engine=self.engine)
         self.plan_calls = []
         real_plan = self.planner.plan_trip
@@ -142,6 +147,121 @@ class RoundTripClassicMultimodalTests(_Classic):
             self.assertNotIn("return_dates", self.plan_calls[0], overrides)
             self.assertEqual([a["multimodal_price"] for a in notifier.multimodal], [SIDE_OUT], overrides)
             self.assertFalse(notifier.multimodal[0]["segments_summary"].startswith("Gidiş-dönüş"))
+
+
+# ---------------------------------------------------------------- A (review): which combinations count
+
+DIRECT_OUT = {("Milano", "Barcelona", DAY): [flight("Iberia", "08:00 – 10:10", 800, "MXP ➔ BCN")]}
+DIRECT_ONLY = 800.0 + 2000.0
+UNPRICED_SEGMENTS = {("Girona", "Barcelona"): [
+    replace(seg("Girona", "Barcelona-Sants", "10:00", 60, 300), price_try=None)]}
+UNPRICED_COMBO = 1200.0 + 2000.0     # known parts only: the RegioJet ticket price is unknown
+
+
+class _UnknownPriceCosts(FakeCosts):
+    """FakeCosts that counts an unknown leg price as 0 (a lower bound, as the real costs do)."""
+
+    def cost_breakdown(self, legs, hotel_nights=0, hotel_place=None, cabin_bag=True, checked_bag=False):
+        legs = [dict(leg, price_try=leg["price_try"] or 0.0) for leg in legs]
+        return super().cost_breakdown(legs, hotel_nights, hotel_place, cabin_bag, checked_bag)
+
+
+class _ReviewCase(_Classic):
+    def classic_mm_prices(self):
+        notifier = RecordingNotifier()
+        daemon, watch = self.make(notifier, trip_type="roundtrip", return_date=RET)
+        res = daemon.scan_watch(watch)
+        return [a["multimodal_price"] for a in notifier.multimodal], res, watch
+
+    def trip_side_prices(self):
+        """The rule (trip) watch path on the same data: unchanged by the classic-only filters."""
+        notifier = RecordingNotifier()
+        daemon = DaemonTracker(tracker=self.tracker, notifier=notifier, provider=self.direct,
+                               trip_planner=self.planner, rail_provider=object())
+        watch = self.tracker.add_watch(origin="Milano", destination="Barcelona", target_budget_try=6000.0,
+                                       direct_budget_try=None, include_multimodal=False,
+                                       trip_query={"depart_dates": [DAY], "return_dates": [RET]})
+        res = daemon.scan_watch(watch)
+        return [a["multimodal_price"] for a in notifier.multimodal], res
+
+
+class DirectOnlyCombinationTests(_ReviewCase):
+    TABLE = {**DIRECT_OUT, **RETURN_TABLE}
+    SEGMENTS = {}
+
+    def test_direct_plus_direct_is_not_a_multimodal_opportunity(self):
+        prices, res, watch = self.classic_mm_prices()
+        self.assertEqual(prices, [])
+        self.assertFalse(res["triggered"])
+        self.assertIsNone(watch.last_mm_alert_price)
+
+    def test_rule_watch_path_is_unchanged(self):
+        prices, res = self.trip_side_prices()
+        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)
+        self.assertEqual(prices, [DIRECT_ONLY])
+
+
+class CheaperDirectCombinationTests(_ReviewCase):
+    TABLE = {**DIRECT_OUT, **SIDE_TABLE, **RETURN_TABLE}
+
+    def test_alert_uses_the_cheapest_combination_with_a_side_route(self):
+        prices, res, _ = self.classic_mm_prices()
+        self.assertEqual(prices, [COMBO])           # not the cheaper direct + direct 2800
+        self.assertTrue(res["triggered"])
+
+    def test_rule_watch_path_is_unchanged(self):
+        prices, res = self.trip_side_prices()
+        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)
+        self.assertEqual(prices, [DIRECT_ONLY])
+
+
+class UnknownPriceCombinationTests(_ReviewCase):
+    # An over-budget direct outbound keeps the rule path's scan priced; direct + direct is 11000.
+    TABLE = {("Milano", "Barcelona", DAY): [flight("Iberia", "08:00 – 10:10", 9000, "MXP ➔ BCN")],
+             **SIDE_TABLE, **RETURN_TABLE}
+    SEGMENTS = UNPRICED_SEGMENTS
+    COSTS = _UnknownPriceCosts
+
+    def test_combination_with_an_unpriced_leg_is_skipped(self):
+        prices, res, watch = self.classic_mm_prices()
+        self.assertEqual(prices, [])
+        self.assertFalse(res["triggered"])
+        self.assertIsNone(watch.last_mm_alert_price)
+
+    def test_rule_watch_path_is_unchanged(self):
+        prices, res = self.trip_side_prices()
+        self.assertEqual(res["roundtrip_price"], UNPRICED_COMBO)
+        self.assertEqual(prices, [UNPRICED_COMBO])
+
+
+class RoundTripHelperFlagTests(unittest.TestCase):
+    @staticmethod
+    def side(kind, price, parts=(), unknown_legs=0):
+        return {"kind": kind, "true_total_try": price, "unknown_price_legs": unknown_legs,
+                "unknown_price_parts": list(parts), "legs": [], "duration_mins": 60}
+
+    def plan(self, *combos):
+        return {"roundtrip": {"combos": [
+            {"outbound": out, "return": back, "total_try": out["true_total_try"] + back["true_total_try"]}
+            for out, back in combos]}}
+
+    def test_unknown_extras_of_both_sides_are_merged_into_the_note(self):
+        plan = self.plan((self.side("side_route", 1000.0, ["transfers"]),
+                          self.side("direct", 900.0, ["baggage", "transfers"])))
+        option = daemon_tracker._cheapest_roundtrip_option(plan, require_side_route=True,
+                                                           priced_sides_only=True)
+        self.assertEqual(option["unknown_price_parts"], ["transfers", "baggage"])
+        self.assertEqual(daemon_tracker._extras_note(option),
+                         "Ek masraflar dahil değil (fiyat yok): transfer, bagaj")
+
+    def test_defaults_keep_the_trip_watch_behaviour(self):
+        plan = self.plan((self.side("direct", 500.0), self.side("direct", 500.0)),
+                         (self.side("side_route", 300.0, unknown_legs=1), self.side("direct", 500.0)))
+        option = daemon_tracker._cheapest_roundtrip_option(plan)
+        self.assertEqual(option["true_total_try"], 800.0)
+        self.assertNotIn("unknown_price_parts", option)
+        self.assertIsNone(daemon_tracker._cheapest_roundtrip_option(
+            plan, require_side_route=True, priced_sides_only=True))
 
 
 # ---------------------------------------------------------------- B: a send that raises

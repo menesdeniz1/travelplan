@@ -117,12 +117,30 @@ def _minutes(value: Any) -> int:
         return 0
 
 
-def _cheapest_roundtrip_option(plan: Dict[str, Any]) -> Dict[str, Any] | None:
+def _combo_sides(combo: Dict[str, Any]) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    outbound = combo.get("outbound") if isinstance(combo.get("outbound"), dict) else {}
+    back = combo.get("return") if isinstance(combo.get("return"), dict) else {}
+    return outbound, back
+
+
+def _cheapest_roundtrip_option(
+    plan: Dict[str, Any], *, require_side_route: bool = False, priced_sides_only: bool = False,
+) -> Dict[str, Any] | None:
     """Cheapest outbound + return combination of a round-trip plan as one option-like dict.
 
     Built from plan["roundtrip"]["combos"] (see TripPlanner.plan_trip). Its true_total_try is the
     combination total; legs are the outbound legs followed by the return legs. None without combos.
+
+    The defaults are the trip-watch behaviour (every combination counts). The classic watch's
+    multimodal check sets both flags:
+    - require_side_route: only combinations with at least one side (outbound or return) of a
+      ROUTE_SIDE_KINDS kind count (direct + direct is not a multimodal opportunity).
+    - priced_sides_only: combinations with a side whose ticket prices are not all known
+      (_option_price None) are skipped, and the result carries both sides' unknown_price_parts
+      (merged) so that _extras_note can mention unknown extras.
     """
+    from .trip_planner import ROUTE_SIDE_KINDS
+
     roundtrip = plan.get("roundtrip") if isinstance(plan.get("roundtrip"), dict) else {}
     best: tuple[float, Dict[str, Any]] | None = None
     for combo in roundtrip.get("combos") or []:
@@ -132,15 +150,20 @@ def _cheapest_roundtrip_option(plan: Dict[str, Any]) -> Dict[str, Any] | None:
             total = float(combo.get("total_try"))
         except (TypeError, ValueError):
             continue
+        outbound, back = _combo_sides(combo)
+        if require_side_route and not (outbound.get("kind") in ROUTE_SIDE_KINDS
+                                       or back.get("kind") in ROUTE_SIDE_KINDS):
+            continue
+        if priced_sides_only and (_option_price(outbound) is None or _option_price(back) is None):
+            continue
         if best is None or total < best[0]:
             best = (total, combo)
     if best is None:
         return None
     total, combo = best
-    outbound = combo.get("outbound") if isinstance(combo.get("outbound"), dict) else {}
-    back = combo.get("return") if isinstance(combo.get("return"), dict) else {}
+    outbound, back = _combo_sides(combo)
     legs = [leg for leg in list(outbound.get("legs") or []) + list(back.get("legs") or []) if isinstance(leg, dict)]
-    return {
+    result = {
         "kind": "roundtrip",
         "legs": legs,
         "true_total_try": total,
@@ -149,6 +172,14 @@ def _cheapest_roundtrip_option(plan: Dict[str, Any]) -> Dict[str, Any] | None:
         "arrive_at": back.get("arrive_at"),
         "stay_hours": combo.get("stay_hours"),
     }
+    if priced_sides_only:
+        parts: List[Any] = []
+        for side in (outbound, back):
+            side_parts = side.get("unknown_price_parts")
+            if isinstance(side_parts, (list, tuple, set)):
+                parts.extend(p for p in side_parts if p not in parts)
+        result["unknown_price_parts"] = parts
+    return result
 
 
 def _iso_date(value: Any) -> str:
@@ -870,8 +901,9 @@ class DaemonTracker:
         handling of options whose prices are unknown (_option_price). With return_date (a round-trip
         watch with a return date, whose current_price is a round-trip price) the planner also searches
         the return on that date (the flight budget applies to each direction's search separately) and
-        the multimodal price is the round-trip trip watch's: the cheapest outbound + return combination
-        total (_cheapest_roundtrip_option); no combination, no alert. Alert rule, re-arm, claim and
+        the multimodal price is the cheapest outbound + return combination total (_cheapest_roundtrip_option)
+        among combinations with a side route on at least one side and known ticket prices on both
+        sides; no such combination, no alert. Alert rule, re-arm, claim and
         dedupe are the classic ones (last_mm_alert_price / last_mm_alert_at).
         """
         # Network search: the state lock must NOT be held here.
@@ -886,7 +918,7 @@ class DaemonTracker:
             search["return_dates"] = [return_date]
         plan = self.trip_planner.plan_trip(**search) or {}
         if return_date:
-            mm_option = _cheapest_roundtrip_option(plan)
+            mm_option = _cheapest_roundtrip_option(plan, require_side_route=True, priced_sides_only=True)
         else:
             mm_option = (plan.get("cheapest_side_route_priced") or plan.get("cheapest_side_route")
                          or plan.get("best_side_route"))
