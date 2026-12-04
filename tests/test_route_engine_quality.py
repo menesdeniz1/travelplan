@@ -14,7 +14,6 @@ from travel_engine import route_engine
 from travel_engine.airports import AirportDB, haversine_km
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 from travel_engine.route_engine import (
-    BUDGET_WARNING,
     LCC_HUBS,
     SEARCH_LIMIT_WARNING,
     RouteEngine,

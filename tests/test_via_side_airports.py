@@ -2,7 +2,6 @@
 
 import sys
 import unittest
-from datetime import datetime
 
 sys.path.insert(0, ".")
 
@@ -190,7 +189,7 @@ class TestViaSideAirports(unittest.TestCase):
         flights = BenchFlights(calendar=False)
         ground = BenchGround()
         engine = RouteEngine(flights, ground, airport_db=AirportDB.load_default(), max_parallel_searches=1)
-        res = engine.search(
+        engine.search(
             "İstanbul", "Prag", ["2026-10-28"],
             via_fixed=["Selanik", "Bratislava", "Viyana"],
             min_stay_mins={"Selanik": 480, "Viyana": 600},
@@ -224,7 +223,7 @@ class TestViaSideAirports(unittest.TestCase):
             ],
         }
         engine, flights, _ = make_engine(flight_table, ground_segs, ground_dist)
-        res = engine.search("Prag", "İstanbul", [DAY], via_fixed=["Yunanistan"], max_stops=0)
+        engine.search("Prag", "İstanbul", [DAY], via_fixed=["Yunanistan"], max_stops=0)
         # BUD must not have been searched
         searched_origins = {call[0] for call in flights.calls}
         self.assertNotIn("BUD", searched_origins)

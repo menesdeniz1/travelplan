@@ -5,7 +5,7 @@ import os
 import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, Tuple, Union
+from typing import Optional, Tuple, Union
 
 logger = logging.getLogger(__name__)
 

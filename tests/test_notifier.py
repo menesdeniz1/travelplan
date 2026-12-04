@@ -178,7 +178,7 @@ class TestAlertIdsAndStorage(NotifierTestBase):
         self.assertIn("config.json", os.listdir(self.tmp_dir))
 
     def test_save_config_round_trips_through_injected_config_file(self):
-        n = self.make_notifier(telegram=True)
+        self.make_notifier(telegram=True)
 
         reloaded = AlertNotifier(alerts_file=self.alerts_path, config_file=self.config_path)
 

@@ -6,12 +6,10 @@ Leaving the Schengen zone and re-entering (e.g. PRG -> BEG -> SKG) is prohibited
 
 import unittest
 from datetime import datetime
-from typing import Any, Dict, List, Optional
 
 from tests.test_route_engine import FakeCosts
 from travel_engine.airports import AirportDB, haversine_km
-from travel_engine.route_engine import RouteEngine, _Flight
-from travel_engine.trip_planner import TripPlanner
+from travel_engine.route_engine import RouteEngine
 from server_v2 import _normalize_trip_query
 
 DAY = "2026-10-28"
@@ -196,7 +194,7 @@ if __name__ == "__main__":
 class SchengenUnknownPointTests(unittest.TestCase):
     def test_unknown_point_between_schengen_points_is_skipped(self):
         from travel_engine.route_engine import _violates_schengen, _State, _Leg
-        from datetime import datetime, timezone
+        from datetime import timezone
         t = datetime(2026, 10, 30, 10, 0, tzinfo=timezone.utc)
         legs = (
             _Leg("bus", "X", "Prague", "Nowhere Station Xyz", t, t, 10.0, False, "", True),

@@ -15,7 +15,7 @@ if _REPO_ROOT not in sys.path:
 
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from travel_engine.providers.google_flights_provider import (
     GoogleFlightsProvider,

@@ -1,7 +1,7 @@
 """Tests for nights display across all results (T17 - SUN-11)."""
 
 import unittest
-from travel_engine.tour_explore import format_nights_line, nights
+from travel_engine.tour_explore import format_nights_line
 from travel_engine import telegram_bot as tb
 
 

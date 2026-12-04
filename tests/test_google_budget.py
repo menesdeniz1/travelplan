@@ -9,7 +9,6 @@ from unittest import mock
 from travel_engine.google_budget import (
     GoogleBudgetGovernor,
     get_current_priority,
-    get_google_budget,
     reset_google_budget,
     set_current_priority,
 )

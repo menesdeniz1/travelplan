@@ -3,15 +3,12 @@
 import os
 import sys
 import unittest
-from dataclasses import replace
-from datetime import datetime
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from server_v2 import _normalize_trip_query
-from travel_engine.airports import AirportDB, haversine_km
+from travel_engine.airports import AirportDB
 from travel_engine.route_engine import RouteEngine
-from travel_engine.trip_planner import TripPlanner
 
 
 def make_flight(airline, frm, to, dep_date, times, price, *, direct=True, layover=""):

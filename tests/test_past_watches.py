@@ -70,7 +70,7 @@ class PastWatchesTests(unittest.TestCase):
 
     def test_trip_watch_with_flex_days_reaching_future_is_scanned(self):
         # (kırmızı) ["2026-11-18"] + flex_days 3 → aranır.
-        watch = self.tracker.add_watch(
+        self.tracker.add_watch(
             origin="IST", destination="ATH", target_budget_try=5000.0,
             trip_query={"depart_dates": ["2026-11-18"], "flex_days": 3},
         )
@@ -81,7 +81,7 @@ class PastWatchesTests(unittest.TestCase):
 
     def test_trip_watch_today_is_scanned(self):
         # (koruma) ["2026-11-20"] (bugün) → aranır.
-        watch = self.tracker.add_watch(
+        self.tracker.add_watch(
             origin="IST", destination="ATH", target_budget_try=5000.0,
             trip_query={"depart_dates": ["2026-11-20"]},
         )

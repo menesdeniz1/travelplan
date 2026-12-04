@@ -4,7 +4,6 @@ The fixtures in tests/fixtures/flixbus are trimmed real responses of the public 
 endpoints (captured 2026-10-19 for departures on 2026-11-05).
 """
 
-import copy
 import json
 import os
 import unittest

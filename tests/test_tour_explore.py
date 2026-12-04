@@ -8,11 +8,9 @@ import json
 from datetime import date
 from io import BytesIO
 from unittest import mock
-import pytest
 
 from travel_engine.airports import AirportDB
 from travel_engine.tour_explore import (
-    TOUR_CITIES,
     default_candidates,
     explore_tour,
     nights,
@@ -21,7 +19,6 @@ from travel_engine.telegram_bot import (
     parse_tur_command,
     format_tur_results,
 )
-import server_v2
 from server_v2 import TravelPlanAPIHandler
 
 

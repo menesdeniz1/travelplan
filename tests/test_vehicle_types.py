@@ -9,13 +9,12 @@ from unittest import mock
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from travel_engine.airports import AirportDB
 from travel_engine.providers.live_rail_provider import (
     LiveRailProvider,
     LOCATIONS_URL,
     _reset_location_cache_for_tests,
 )
-from travel_engine.route_engine import RouteEngine, _Leg, _serialise_leg
+from travel_engine.route_engine import _Leg, _serialise_leg
 
 
 class VehicleTypesTests(unittest.TestCase):

@@ -6,11 +6,9 @@ import unittest
 from travel_engine.airports import AirportDB
 from travel_engine.providers.obilet_schedule import (
     ObiletScheduleProvider,
-    parse_schedule,
 )
 from travel_engine.providers.rail_bus_provider import (
     RailBusProvider,
-    ScheduledSegment,
 )
 from travel_engine.route_engine import RouteEngine
 

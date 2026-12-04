@@ -1,6 +1,5 @@
 """Tests for search runs table, logging, and health endpoint integration (A05)."""
 
-import json
 import os
 import shutil
 import sqlite3

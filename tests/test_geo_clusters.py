@@ -2,8 +2,6 @@ import unittest
 from travel_engine.geo_clusters import (
     GeoClusterRegistry,
     CityCluster,
-    CatchmentAirport,
-    TransitConnection,
 )
 
 class TestGeoClusters(unittest.TestCase):

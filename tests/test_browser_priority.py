@@ -1,7 +1,6 @@
 """Tests for prioritized browser slots (GOO-9 / B06)."""
 
 import os
-import random
 import threading
 import time
 import unittest

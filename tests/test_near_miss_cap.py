@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from travel_engine.airports import AirportDB
 from travel_engine.route_engine import RouteEngine, _Run
-from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 
 class FakeFlights:

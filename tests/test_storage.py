@@ -12,7 +12,7 @@ import threading
 import time
 import unittest
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime
 from unittest import mock
 
 from travel_engine import notifier as notifier_module

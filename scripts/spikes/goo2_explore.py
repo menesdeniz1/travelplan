@@ -17,15 +17,12 @@ if _REPO_ROOT not in sys.path:
 
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from playwright.sync_api import sync_playwright
 
 from travel_engine.providers.google_flights_provider import (
-    GoogleFlightsProvider,
-    _get_browser_worker,
     _route_request,
-    classify_page,
 )
 
 
@@ -61,13 +58,11 @@ def extract_explore_destinations(page) -> List[Dict[str, Any]]:
 
             # Check if there is a price in any of the lines
             price_val = None
-            price_line_idx = -1
             for idx, line in enumerate(lines):
                 if ("TL" in line or "₺" in line or "TRY" in line) and any(c.isdigit() for c in line):
                     p = parse_price(line)
                     if p and p > 100:
                         price_val = p
-                        price_line_idx = idx
                         break
 
             if price_val is None:

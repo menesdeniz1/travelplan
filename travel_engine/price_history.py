@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 
 from travel_engine.money import TRY, try_money
-from travel_engine.providers.google_flights_provider import CITY_MAP, normalize_turkish
+from travel_engine.providers.google_flights_provider import CITY_MAP
 from travel_engine.storage import get_store, import_legacy_json, resolve_db_path
 
 logger = logging.getLogger(__name__)

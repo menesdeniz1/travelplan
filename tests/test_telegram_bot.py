@@ -4,7 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
 from travel_engine import telegram_bot as tb

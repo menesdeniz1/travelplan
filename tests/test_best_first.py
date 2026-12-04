@@ -1,11 +1,9 @@
 """Tests for best-first chain search order in RouteEngine (T11)."""
 
-import json
 import os
 import subprocess
 import sys
 import unittest
-from datetime import datetime
 from unittest.mock import patch
 
 from tests.test_route_engine import FakeCosts

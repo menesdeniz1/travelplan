@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from travel_engine.airports import AirportDB, haversine_km
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
-from travel_engine.route_engine import RouteEngine, VIA_ROAD_LIMIT_KM
+from travel_engine.route_engine import RouteEngine
 
 
 def make_flight(airline, frm, to, dep_date, times, price, *, direct=True, layover=""):
