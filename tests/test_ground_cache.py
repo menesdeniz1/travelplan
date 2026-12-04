@@ -404,8 +404,10 @@ class ProviderCacheTests(unittest.TestCase):
         elapsed = time.monotonic() - started
         # All four sources were in flight together, and the day took about one source's time, not the sum
         # (sequential: 0.3 + 0.3 + 2 x 0.3 + 2 x 0.3 s, the two paged sources asking twice).
+        # Parallel takes about 0.6 s (a paged source asks twice). The limit sits well above that for a slow
+        # CI runner measuring coverage, and still under the 1.8 s a sequential run needs.
         self.assertEqual(shared["max_in_flight"], 4)
-        self.assertLess(elapsed, 1.0)
+        self.assertLess(elapsed, 1.5)
 
 
 class LiveDayEquivalenceTests(unittest.TestCase):
