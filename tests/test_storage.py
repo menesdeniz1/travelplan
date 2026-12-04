@@ -693,10 +693,33 @@ class TestRoundTripSideAlertReset(StorageTestBase):
 
         # Recorded in meta: a side record written later (by the new code) is kept.
         self.seed(self.watch_row("rt_later", self.RT_QUERY, {"side": 5500.0}))
-        self.assertEqual(tracker_module.reset_roundtrip_side_alerts(get_store(self.db)), 0)
+        self.assertEqual(tracker_module.reset_roundtrip_side_alerts(get_store(self.db)), [])
         self.assertEqual(PriceTracker(storage_path=self.watches_json).get_watch("rt_later").last_trip_alert,
                          {"side": 5500.0})
         self.assertEqual(self.stored("rt_later")["last_trip_alert"], {"side": 5500.0})
+
+    def test_a_failed_first_reset_does_not_let_save_write_the_old_side_back(self):
+        self.seed(self.watch_row("rt", self.RT_QUERY, {"direct": 9000.0, "side": 4500.0}))
+        real = tracker_module.reset_roundtrip_side_alerts
+        calls = []
+
+        def flaky(store):
+            calls.append(store)
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real(store)
+
+        with mock.patch.object(tracker_module, "reset_roundtrip_side_alerts", flaky):
+            tracker = PriceTracker(storage_path=self.watches_json)     # reset fails: old record loaded
+            self.assertEqual(tracker.get_watch("rt").last_trip_alert, {"direct": 9000.0, "side": 4500.0})
+            self.assertIsNone(get_store(self.db).get_meta(self.META_KEY))
+            tracker.load()                                             # reset runs and is recorded
+            tracker.save()
+
+        self.assertEqual(len(calls), 2)
+        self.assertIsNotNone(get_store(self.db).get_meta(self.META_KEY))
+        self.assertEqual(tracker.get_watch("rt").last_trip_alert, {"direct": 9000.0})
+        self.assertEqual(self.stored("rt")["last_trip_alert"], {"direct": 9000.0})
 
     def test_new_database_records_the_migration_without_changes(self):
         PriceTracker(storage_path=self.watches_json)

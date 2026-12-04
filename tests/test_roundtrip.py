@@ -234,6 +234,21 @@ class CheapestSideComboTests(unittest.TestCase):
         self.assertNotIn(side, [c["outbound"] for c in before])     # cut by top_n = 10
         self.assertEqual(combine_roundtrip(outs + [side], rets), before)
 
+    def test_priced_side_routes_outside_the_side_candidates_cut_are_paired(self):
+        # SIDE_CANDIDATES + 1 better-scored direct outbounds push the cheap, slow side route past the cut
+        outs = [_opt("direct", "2026-10-20T08:00", "2026-10-20T10:00", 1000 + i, score=1100 + i)
+                for i in range(SIDE_CANDIDATES + 1)]
+        side = _opt("side_route", "2026-10-20T06:00", "2026-10-20T20:00", 500, score=9000, unknown_price_legs=0)
+        unpriced = _opt("side_route", "2026-10-20T06:00", "2026-10-20T20:00", 400, score=9500,
+                        unknown_price_legs=1)
+        before = combine_roundtrip(outs, [RET_LATE], top_n=100)
+        after = combine_roundtrip(outs + [side, unpriced], [RET_LATE], top_n=100)
+        self.assertEqual(after, before)             # combine_roundtrip's candidates are not widened
+        self.assertEqual(len(after), SIDE_CANDIDATES)
+        combo = cheapest_side_combo(outs + [side, unpriced], [RET_LATE], SIDE_KINDS)
+        self.assertIs(combo["outbound"], side)
+        self.assertEqual(combo["total_try"], 1500.0)
+
     def test_needs_a_side_route_on_one_side(self):
         self.assertIsNone(cheapest_side_combo([OUT], [RET_LATE], SIDE_KINDS))
         side_return = _opt("ground", "2026-10-23T08:00", "2026-10-23T20:00", 300)
