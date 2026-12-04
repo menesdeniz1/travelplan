@@ -173,13 +173,16 @@ class _ReviewCase(_Classic):
         res = daemon.scan_watch(watch)
         return [a["multimodal_price"] for a in notifier.multimodal], res, watch
 
-    def trip_side_prices(self):
-        """The rule (trip) watch path on the same data: unchanged by the classic-only filters."""
-        notifier = RecordingNotifier()
+    def trip_side_prices(self, direct_budget_try=None, notifier=None):
+        """The rule (trip) watch path on the same data: its side budget counts the same combinations.
+
+        roundtrip_price still reports the cheapest combination of any kind.
+        """
+        notifier = notifier if notifier is not None else RecordingNotifier()
         daemon = DaemonTracker(tracker=self.tracker, notifier=notifier, provider=self.direct,
                                trip_planner=self.planner, rail_provider=object())
         watch = self.tracker.add_watch(origin="Milano", destination="Barcelona", target_budget_try=6000.0,
-                                       direct_budget_try=None, include_multimodal=False,
+                                       direct_budget_try=direct_budget_try, include_multimodal=False,
                                        trip_query={"depart_dates": [DAY], "return_dates": [RET]})
         res = daemon.scan_watch(watch)
         return [a["multimodal_price"] for a in notifier.multimodal], res
@@ -195,10 +198,20 @@ class DirectOnlyCombinationTests(_ReviewCase):
         self.assertFalse(res["triggered"])
         self.assertIsNone(watch.last_mm_alert_price)
 
-    def test_rule_watch_path_is_unchanged(self):
+    def test_rule_watch_side_alert_skips_direct_plus_direct(self):
         prices, res = self.trip_side_prices()
-        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)
-        self.assertEqual(prices, [DIRECT_ONLY])
+        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)    # still reported
+        self.assertEqual(prices, [])                             # but not a side-route opportunity
+        self.assertIsNone(res["best_side_price"])
+        self.assertFalse(res["triggered"])
+
+    def test_rule_watch_direct_alert_is_unchanged(self):
+        notifier = RecordingNotifier()
+        prices, res = self.trip_side_prices(direct_budget_try=1000.0, notifier=notifier)
+        self.assertEqual(prices, [])
+        self.assertEqual(res["best_direct_price"], 800.0)        # the one-way direct option
+        self.assertEqual([a["current_price"] for a in notifier.direct], [800.0])
+        self.assertTrue(res["triggered"])
 
 
 class CheaperDirectCombinationTests(_ReviewCase):
@@ -209,10 +222,12 @@ class CheaperDirectCombinationTests(_ReviewCase):
         self.assertEqual(prices, [COMBO])           # not the cheaper direct + direct 2800
         self.assertTrue(res["triggered"])
 
-    def test_rule_watch_path_is_unchanged(self):
+    def test_rule_watch_side_alert_uses_the_cheapest_combination_with_a_side_route(self):
         prices, res = self.trip_side_prices()
-        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)
-        self.assertEqual(prices, [DIRECT_ONLY])
+        self.assertEqual(res["roundtrip_price"], DIRECT_ONLY)    # cheapest combination of any kind
+        self.assertEqual(prices, [COMBO])                        # not the cheaper direct + direct
+        self.assertEqual(res["best_side_price"], COMBO)
+        self.assertTrue(res["triggered"])
 
 
 class UnknownPriceCombinationTests(_ReviewCase):
@@ -228,10 +243,12 @@ class UnknownPriceCombinationTests(_ReviewCase):
         self.assertFalse(res["triggered"])
         self.assertIsNone(watch.last_mm_alert_price)
 
-    def test_rule_watch_path_is_unchanged(self):
+    def test_rule_watch_side_alert_skips_a_combination_with_an_unpriced_leg(self):
         prices, res = self.trip_side_prices()
-        self.assertEqual(res["roundtrip_price"], UNPRICED_COMBO)
-        self.assertEqual(prices, [UNPRICED_COMBO])
+        self.assertEqual(res["roundtrip_price"], UNPRICED_COMBO)  # still reported
+        self.assertEqual(prices, [])                              # incomplete total: no side alert
+        self.assertIsNone(res["best_side_price"])
+        self.assertFalse(res["triggered"])
 
 
 class RoundTripHelperFlagTests(unittest.TestCase):

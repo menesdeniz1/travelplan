@@ -131,8 +131,8 @@ def _cheapest_roundtrip_option(
     Built from plan["roundtrip"]["combos"] (see TripPlanner.plan_trip). Its true_total_try is the
     combination total; legs are the outbound legs followed by the return legs. None without combos.
 
-    The defaults are the trip-watch behaviour (every combination counts). The classic watch's
-    multimodal check sets both flags:
+    The defaults count every combination (the trip watch's reported roundtrip_price). The classic
+    watch's multimodal check and the trip watch's side budget set both flags:
     - require_side_route: only combinations with at least one side (outbound or return) of a
       ROUTE_SIDE_KINDS kind count (direct + direct is not a multimodal opportunity).
     - priced_sides_only: combinations with a side whose ticket prices are not all known
@@ -530,8 +530,9 @@ class DaemonTracker:
         """Scan a trip watch with the TripPlanner and alert on its direct / side-route budgets.
 
         Direct budget: cheapest direct option. Side budget: cheapest side route, or for a round-trip
-        watch (return_dates in trip_query) the cheapest outbound + return combination total. The side
-        alert then shows the combination's legs (outbound followed by return).
+        watch (return_dates in trip_query) the cheapest outbound + return combination total among the
+        combinations with at least one side route and both sides' ticket prices known (none: no side
+        alert). The side alert then shows the combination's legs (outbound followed by return).
         """
         if self.trip_planner is None:
             logger.warning(f"Trip watch {watch.id} skipped: no trip planner configured")
@@ -551,10 +552,17 @@ class DaemonTracker:
         # Budget checks use the cheapest option per category (the best-scored one may be pricier)
         best_direct = plan.get("cheapest_direct_priced") or plan.get("cheapest_direct") or plan.get("best_direct")
         best_side = plan.get("cheapest_side_route_priced") or plan.get("cheapest_side_route") or plan.get("best_side_route")
-        # Round-trip watch (return_dates set): the side budget is compared with the cheapest
-        # outbound + return combination total instead of a one-way side route.
+        # Round-trip watch (return_dates set, so the plan has a "roundtrip" key): the side budget is
+        # compared with the cheapest outbound + return combination total instead of a one-way side
+        # route. Only combinations with at least one side route and both sides' ticket prices known
+        # count (as in the classic watch's multimodal check); without one there is no side alert.
+        # roundtrip_best (every combination) is only reported as roundtrip_price; the direct
+        # budget never uses a combination.
         roundtrip_best = _cheapest_roundtrip_option(plan)
-        side_option = roundtrip_best if roundtrip_best is not None else best_side
+        if isinstance(plan.get("roundtrip"), dict):
+            side_option = _cheapest_roundtrip_option(plan, require_side_route=True, priced_sides_only=True)
+        else:
+            side_option = best_side
         direct_price = _option_price(best_direct)
         side_price = _option_price(side_option)
         priced = [p for p in (_option_price(o) for o in options + [best_direct, best_side]) if p is not None]
