@@ -189,7 +189,7 @@ class _AlertClaim:
     overlapping scan whose send was not confirmed yet, parent is that claim: if both sends fail, the
     state has to go back past the parent's price as well, because it never reached Telegram either.
     sent is None while the send is running, then True (the claim stays) or False (the send failed).
-    A claim whose send raised is never settled and stays, as it did before claims were tracked.
+    A send that raises counts as a failed send (sent False): the claim is released like one.
     """
 
     __slots__ = ("price", "previous", "parent", "sent")
@@ -582,8 +582,10 @@ class DaemonTracker:
                     kwargs.update(extra)
                     alert = self.notifier.send_multimodal_alert(**kwargs)
                 alerts.append(alert)
-            except Exception as e:
-                logger.error(f"Error sending {kind} trip alert for {watch.id}: {e}")
+            except Exception:
+                # Same outcome as a failed Telegram send: release the claim so the next scan retries.
+                logger.exception(f"Error sending {kind} trip alert for {watch.id}; will retry next scan")
+                self._release_trip_alert_claim(watch, kind, price, previous, claim)
                 continue
             # Telegram is configured but the message did not go out: release the claim so the next
             # scan retries at the same price. Web-only setups keep the claim (no repeated web alerts).
@@ -807,27 +809,34 @@ class DaemonTracker:
             telegram_configured = self._telegram_configured()
             if telegram_configured:
                 pending_alert["dedupe_key"] = f"watch:{watch.id}:flight:{dep_date}"
-            alert_result = self.notifier.send_alert(**pending_alert)
-            if self._telegram_failed(telegram_configured, alert_result):
-                logger.warning(f"Telegram send failed for {watch.id}; will retry next scan")
+            try:
+                alert_result = self.notifier.send_alert(**pending_alert)
+            except Exception:
+                # Same outcome as a failed Telegram send; the scan goes on (multimodal check, save).
+                logger.exception(f"Error sending flight alert for {watch.id}; will retry next scan")
+                alert_result = None
                 self._release_watch_claim(watch, "last_alert_price", "last_alert_at",
                                           current_price, prev_alert_price, prev_alert_at, alert_claim)
             else:
-                self._confirm_claim(watch, "last_alert_price", alert_claim)
+                if self._telegram_failed(telegram_configured, alert_result):
+                    logger.warning(f"Telegram send failed for {watch.id}; will retry next scan")
+                    self._release_watch_claim(watch, "last_alert_price", "last_alert_at",
+                                              current_price, prev_alert_price, prev_alert_at, alert_claim)
+                else:
+                    self._confirm_claim(watch, "last_alert_price", alert_claim)
 
         # Check Multi-Modal opportunities if enabled for this watch: the route engine (through the
-        # trip planner) on the departure date; the cheapest side route is the multimodal price.
+        # trip planner) on the departure date (and the return date of a round-trip watch).
         if getattr(watch, "include_multimodal", True):
-            if watch.trip_type != "oneway" and getattr(watch, "return_date", None):
-                # Side routes are one-way: comparing one with a round-trip price or budget is meaningless.
-                # A "roundtrip" watch without a return date is searched one way, so it keeps the check.
-                logger.info(f"Multimodal check for {watch.id} skipped: round-trip watch "
-                            f"(side routes are one-way only)")
-            elif self.trip_planner is None:
+            if self.trip_planner is None:
                 _warn_no_planner_mm_once()
             else:
                 try:
-                    mm_triggered, mm_alert = self._scan_classic_multimodal(watch, dep_date, current_price)
+                    # A round-trip watch with a return date (ret_date set) compares its round-trip
+                    # direct price with the cheapest outbound + return combination total. A "roundtrip"
+                    # watch without a return date is searched one way, so it keeps the one-way check.
+                    mm_triggered, mm_alert = self._scan_classic_multimodal(watch, dep_date, current_price,
+                                                                           return_date=ret_date)
                     alert_result = alert_result or mm_alert
                     triggered = triggered or mm_triggered
                 except Exception as e:
@@ -851,27 +860,36 @@ class DaemonTracker:
         }
 
     def _scan_classic_multimodal(
-        self, watch: TripWatch, dep_date: str, current_price: float | None,
+        self, watch: TripWatch, dep_date: str, current_price: float | None, return_date: str | None = None,
     ) -> tuple[bool, Dict[str, Any] | None]:
         """Multimodal opportunity of a classic watch (no trip_query). Returns (triggered, alert or None).
 
         Searches with the trip planner (route engine) on the departure date only, within
-        CLASSIC_MM_FLIGHT_BUDGET flight searches and CLASSIC_MM_MAX_STOPS stops. One-way watches only (the
-        caller skips round-trip watches). The multimodal price
+        CLASSIC_MM_FLIGHT_BUDGET flight searches and CLASSIC_MM_MAX_STOPS stops. The multimodal price
         is the one the trip-watch path uses for side routes: the cheapest side route, with the same
-        handling of options whose prices are unknown (_option_price). Alert rule, re-arm, claim and
+        handling of options whose prices are unknown (_option_price). With return_date (a round-trip
+        watch with a return date, whose current_price is a round-trip price) the planner also searches
+        the return on that date (the flight budget applies to each direction's search separately) and
+        the multimodal price is the round-trip trip watch's: the cheapest outbound + return combination
+        total (_cheapest_roundtrip_option); no combination, no alert. Alert rule, re-arm, claim and
         dedupe are the classic ones (last_mm_alert_price / last_mm_alert_at).
         """
         # Network search: the state lock must NOT be held here.
-        plan = self.trip_planner.plan_trip(
+        search = dict(
             origin=watch.origin,
             destination=watch.destination,
             depart_dates=[dep_date],
             flight_search_budget=CLASSIC_MM_FLIGHT_BUDGET,
             max_stops=CLASSIC_MM_MAX_STOPS,
-        ) or {}
-        mm_option = (plan.get("cheapest_side_route_priced") or plan.get("cheapest_side_route")
-                     or plan.get("best_side_route"))
+        )
+        if return_date:
+            search["return_dates"] = [return_date]
+        plan = self.trip_planner.plan_trip(**search) or {}
+        if return_date:
+            mm_option = _cheapest_roundtrip_option(plan)
+        else:
+            mm_option = (plan.get("cheapest_side_route_priced") or plan.get("cheapest_side_route")
+                         or plan.get("best_side_route"))
         mm_price = _option_price(mm_option)
         if mm_price is None:
             return False, None
@@ -905,10 +923,17 @@ class DaemonTracker:
             return True, None
 
         telegram_configured = self._telegram_configured()
-        mm_kwargs = self._classic_mm_alert_kwargs(watch, mm_option, mm_price, mm_savings, dep_date)
-        if telegram_configured:
-            mm_kwargs["dedupe_key"] = f"watch:{watch.id}:mm:{dep_date}"
-        mm_alert = self.notifier.send_multimodal_alert(**mm_kwargs)
+        try:
+            mm_kwargs = self._classic_mm_alert_kwargs(watch, mm_option, mm_price, mm_savings, dep_date)
+            if telegram_configured:
+                mm_kwargs["dedupe_key"] = f"watch:{watch.id}:mm:{dep_date}"
+            mm_alert = self.notifier.send_multimodal_alert(**mm_kwargs)
+        except Exception:
+            # Same outcome as a failed Telegram send: release the claim so the next scan retries.
+            logger.exception(f"Error sending multimodal alert for {watch.id}; will retry next scan")
+            self._release_watch_claim(watch, "last_mm_alert_price", "last_mm_alert_at",
+                                      mm_price, last_mm_price, prev_mm_at, mm_claim)
+            return True, None
         if self._telegram_failed(telegram_configured, mm_alert):
             logger.warning(f"Telegram send failed for multimodal alert of {watch.id}; will retry next scan")
             self._release_watch_claim(watch, "last_mm_alert_price", "last_mm_alert_at",
@@ -921,8 +946,15 @@ class DaemonTracker:
     def _classic_mm_alert_kwargs(
         watch: TripWatch, option: Dict[str, Any], price: float, savings: float, dep_date: str,
     ) -> Dict[str, Any]:
-        """send_multimodal_alert arguments of a classic watch from a planner side-route option."""
+        """send_multimodal_alert arguments of a classic watch from a planner side-route option.
+
+        A round-trip combination (_cheapest_roundtrip_option) lists the outbound then the return legs
+        under the header the round-trip trip-watch alert uses (_side_alert_kwargs).
+        """
         legs = [l for l in (option.get("legs") or []) if isinstance(l, dict)]
+        lines = [f"  {_segment_line(l)}" for l in legs]
+        if option.get("kind") == "roundtrip":
+            lines.insert(0, "Gidiş-dönüş (gidiş + dönüş toplamı)")
         kwargs = dict(
             origin=watch.origin,
             destination=watch.destination,
@@ -930,7 +962,7 @@ class DaemonTracker:
             target_budget=watch.target_budget_try,
             savings_vs_direct=savings,
             journey_duration_str=_format_duration(option.get("duration_mins")),
-            segments_summary="\n".join(f"  {_segment_line(l)}" for l in legs),
+            segments_summary="\n".join(lines),
             departure_date=dep_date,
             route_id="",
         )

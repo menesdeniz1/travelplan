@@ -14,11 +14,11 @@ import tempfile
 import urllib.error
 import urllib.request
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List, Tuple
 
 from .money import TRY
-from .storage import get_store, import_legacy_json, resolve_db_path
+from .storage import get_store, import_legacy_json, resolve_db_path, set_meta
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Legacy alerts file. Alerts now live in the SQLite database next to it; the file is
@@ -28,6 +28,13 @@ CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 
 # Newest alerts kept for the web UI.
 ALERT_LIMIT = 50
+
+# Pending dedupe keys (a web alert whose Telegram send failed, waiting for a retry) are kept in the
+# meta table, apart from the alerts table and its ALERT_LIMIT, as "alert_dedupe:<key>" -> JSON
+# {"id": <web alert id>, "at": <ISO time of the last failed send>}. An entry is removed when a retry
+# is delivered, and expires DEDUPE_TTL_DAYS after its last failed send.
+DEDUPE_META_PREFIX = "alert_dedupe:"
+DEDUPE_TTL_DAYS = 30
 
 
 def _atomic_write_json(path: str, data: Any, indent: Optional[int] = None) -> None:
@@ -137,10 +144,22 @@ class AlertNotifier:
         and read flag, and its content (price, texts, timestamp) is replaced with this alert's values
         by _record_telegram_result. Delivered alerts are never reused. Without a dedupe_key this is
         the plain save.
+
+        The earlier alert is found through its pending dedupe entry in the meta table (see
+        DEDUPE_META_PREFIX), so it is reused even after it has dropped out of the newest ALERT_LIMIT
+        alerts; then no web alert is written at all (only Telegram is retried). An undelivered alert
+        stored before these entries existed is still found among the stored alerts.
         """
         if dedupe_key:
             alert["dedupe_key"] = dedupe_key
             if self._telegram_enabled():
+                pending_id = self._pending_dedupe_id(dedupe_key)
+                if pending_id:
+                    alert["id"] = pending_id
+                    existing = self._get_alert_by_id(pending_id)
+                    if existing is not None and "read" in existing:
+                        alert["read"] = existing["read"]
+                    return
                 for existing in self.get_alerts():
                     if (existing.get("dedupe_key") == dedupe_key and existing.get("telegram_attempted")
                             and not existing.get("telegram_sent")):
@@ -151,11 +170,67 @@ class AlertNotifier:
         self._save_to_alerts_file(alert)
 
     def _record_telegram_result(self, alert: Dict[str, Any], dedupe_key: str, sent: bool) -> None:
-        """Set telegram_sent; with a dedupe_key and Telegram on, also store the outcome on the web alert."""
+        """Set telegram_sent; with a dedupe_key and Telegram on, also store the outcome on the web alert.
+
+        The key's pending dedupe entry follows the outcome: written (or refreshed) after a failed
+        send, removed after a delivered one.
+        """
         alert["telegram_sent"] = sent
         if dedupe_key and self._telegram_enabled():
             alert["telegram_attempted"] = True
             self._update_alert(alert)
+            self._set_pending_dedupe(dedupe_key, None if sent else str(alert.get("id") or ""))
+
+    @staticmethod
+    def _dedupe_entry_id(value: Any, now: datetime) -> Optional[str]:
+        """Alert id of a stored dedupe entry, or None when it is unreadable or expired."""
+        try:
+            entry = json.loads(value)
+            at = datetime.fromisoformat(str(entry["at"]))
+        except (TypeError, ValueError, KeyError):
+            return None
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        if now - at > timedelta(days=DEDUPE_TTL_DAYS):
+            return None
+        return str(entry.get("id") or "") or None
+
+    def _pending_dedupe_id(self, dedupe_key: str) -> Optional[str]:
+        """Id of the undelivered web alert of a dedupe key (unexpired meta entry), or None."""
+        try:
+            rows = self._store.query("SELECT value FROM meta WHERE key = ?", (DEDUPE_META_PREFIX + dedupe_key,))
+        except sqlite3.Error as e:
+            print(f"[Notifier] Error reading alert dedupe entry from {self.db_path}: {e}")
+            return None
+        return self._dedupe_entry_id(rows[0][0], datetime.now(timezone.utc)) if rows else None
+
+    def _set_pending_dedupe(self, dedupe_key: str, alert_id: Optional[str]) -> None:
+        """Write a key's pending entry (alert_id) or remove it (None); expired entries are dropped too."""
+        now = datetime.now(timezone.utc)
+        meta_key = DEDUPE_META_PREFIX + dedupe_key
+        try:
+            with self._store.transaction() as conn:
+                if alert_id:
+                    set_meta(conn, meta_key, json.dumps({"id": alert_id, "at": now.isoformat()}))
+                else:
+                    conn.execute("DELETE FROM meta WHERE key = ?", (meta_key,))
+                rows = conn.execute(
+                    "SELECT key, value FROM meta WHERE substr(key, 1, ?) = ?",
+                    (len(DEDUPE_META_PREFIX), DEDUPE_META_PREFIX),
+                ).fetchall()
+                for key, value in rows:
+                    if self._dedupe_entry_id(value, now) is None:
+                        conn.execute("DELETE FROM meta WHERE key = ?", (key,))
+        except Exception as e:
+            print(f"[Notifier] Error writing alert dedupe entry to {self.db_path}: {e}")
+
+    def _get_alert_by_id(self, alert_id: str) -> Optional[Dict[str, Any]]:
+        try:
+            rows = self._store.query("SELECT data FROM alerts WHERE id = ?", (str(alert_id),))
+        except sqlite3.Error as e:
+            print(f"[Notifier] Error reading alert from {self.db_path}: {e}")
+            return None
+        return json.loads(rows[0][0]) if rows else None
 
     def _update_alert(self, alert: Dict[str, Any]) -> None:
         """Rewrite a stored alert in place (keeps its position in the list)."""
@@ -432,5 +507,10 @@ class AlertNotifier:
         try:
             with self._store.transaction() as conn:
                 conn.execute("DELETE FROM alerts")
+                # Cleared alerts are not reused by a retry: the next alert with that key is a new one.
+                conn.execute(
+                    "DELETE FROM meta WHERE substr(key, 1, ?) = ?",
+                    (len(DEDUPE_META_PREFIX), DEDUPE_META_PREFIX),
+                )
         except Exception as e:
             print(f"[Notifier] Error clearing alerts in {self.db_path}: {e}")
