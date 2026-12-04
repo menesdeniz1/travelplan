@@ -1066,6 +1066,7 @@ class GoogleFlightsProvider:
     _stats_blocked = 0
     _stats_failed = 0
     _stats_refused = 0      # live searches refused while a block cooldown was running
+    _stats_reloads = 0      # error-page reloads (each also counted in page_loads)
     _page_history: deque = deque(maxlen=5000)
     _threshold_alert_active: bool = False
     _threshold_callbacks: List[Callable[[str, Dict[str, Any]], None]] = []
@@ -1120,6 +1121,7 @@ class GoogleFlightsProvider:
             GoogleFlightsProvider._stats_blocked = 0
             GoogleFlightsProvider._stats_failed = 0
             GoogleFlightsProvider._stats_refused = 0
+            GoogleFlightsProvider._stats_reloads = 0
             GoogleFlightsProvider._page_history.clear()
             GoogleFlightsProvider._threshold_alert_active = False
             GoogleFlightsProvider._threshold_callbacks.clear()
@@ -1233,6 +1235,7 @@ class GoogleFlightsProvider:
                 "blocked": cls._stats_blocked,
                 "failed": cls._stats_failed,
                 "refused": cls._stats_refused,
+                "reloads": cls._stats_reloads,
             }
 
     @classmethod
@@ -1276,6 +1279,7 @@ class GoogleFlightsProvider:
                 "blocked": GoogleFlightsProvider._stats_blocked,
                 "failed": GoogleFlightsProvider._stats_failed,
                 "refused": GoogleFlightsProvider._stats_refused,
+                "reloads": GoogleFlightsProvider._stats_reloads,
             }
         return {
             "healthy": failures < UNHEALTHY_AFTER,
@@ -1665,8 +1669,12 @@ class GoogleFlightsProvider:
 
     def _scrape_persistent(self, google_url: str, is_one_way: bool, cal_key: str, now_ts: float,
                            want_calendar: bool = True) -> Dict[str, Any]:
+        from travel_engine.google_budget import get_current_priority
+        priority = get_current_priority()  # read on the caller's thread; the job runs on the browser thread
+
         def job(browser: Any) -> Dict[str, Any]:
             state = _new_scrape_state()
+            state["priority"] = priority
             # A failure here means the browser is unusable; the caller falls back to launch-per-search.
             context = browser.new_context(**CONTEXT_OPTIONS)
             try:
@@ -1737,19 +1745,32 @@ class GoogleFlightsProvider:
 
         # Google sometimes answers with a transient error in the results section instead of cards
         # ("Maalesef bir sorun oluştu. | Yeniden yükle"). Reload the same address ONCE and wait again.
-        # The reload happens inside this search's browser slot and is not a separate search: it does not
-        # take another google_budget unit, does not wait for another launch slot, and does not add to
-        # page_loads; its time is included in this search's page duration. Still on the error page after
-        # the reload -> classify_page reports "error" (not cached, never "no_flights").
+        # The reload is a real second Google request, so it is counted like one: it takes one more
+        # google_budget unit (same priority class as the search) and adds 1 to page_loads and reloads.
+        # With no budget unit left there is no reload and the page stays as read. It still runs inside
+        # this search's browser slot without waiting for another launch slot, and its time is included
+        # in this search's page duration. Still on the error page (after the reload, or because the
+        # budget refused it) -> classify_page reports "error" (not cached, never "no_flights").
         if not cards_seen:
             try:
                 first_body = page.inner_text("body")
             except Exception:
                 first_body = ""
             if is_google_error_page(first_body):
-                logger.info("Google Flights showed its results error page; reloading once: %s", google_url)
-                page.reload(wait_until="domcontentloaded", timeout=25000)
-                self._wait_for_cards(page)
+                from travel_engine.google_budget import get_current_priority, get_google_budget
+                # The shared browser runs this on its own thread, where the caller's priority context var
+                # is not set: _scrape_persistent passes it in state.
+                priority = state.get("priority") or get_current_priority()
+                if get_google_budget().take(priority):
+                    logger.info("Google Flights showed its results error page; reloading once: %s", google_url)
+                    with GoogleFlightsProvider._shared_lock:
+                        GoogleFlightsProvider._stats_page_loads += 1
+                        GoogleFlightsProvider._stats_reloads += 1
+                    page.reload(wait_until="domcontentloaded", timeout=25000)
+                    self._wait_for_cards(page)
+                else:
+                    logger.warning("Google Flights showed its results error page; no reload, budget exhausted "
+                                   "for priority %s: %s", priority, google_url)
 
         # Extract Real Google Flights Calendar Lowest Prices. Skipped when this route's calendar is still
         # fresh (want_calendar False): the calendar costs about 2 s of browser work per search.

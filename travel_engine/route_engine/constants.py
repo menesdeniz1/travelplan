@@ -90,6 +90,8 @@ REASON_LABELS = {
 }
 
 BUDGET_WARNING = "Arama bütçesi doldu; daha fazla aday var (derin arama için bütçeyi artırın)"
+# Start of the "which searches the budget left out" note (planning.py); callers order warnings by it
+BUDGET_NOTE_PREFIX = "Bütçe nedeniyle tam taranamayan aramalar: "
 SEARCH_LIMIT_WARNING = "Arama sınırına ulaşıldı; sonuçlar eksik olabilir"
 REAL_ONLY_EMPTY_WARNING = ("Gerçek veriyle seçenek bulunamadı — butonu kapatarak tahmini rotaları "
                            "(etiketli) görebilirsin")

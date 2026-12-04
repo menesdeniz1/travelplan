@@ -16,6 +16,7 @@ from .constants import (
     BUDGET_SHARE_LCC_DEST,
     BUDGET_SHARE_LCC_ORIGIN,
     BUDGET_SHARE_SIDE_PAIRS,
+    BUDGET_NOTE_PREFIX,
     BUDGET_WARNING,
     CALENDAR_PRUNE_MARGIN,
     CATEGORY_NAMES,
@@ -45,6 +46,17 @@ class _QueueBlocks(list):
     def __init__(self, blocks: Sequence[Sequence[Tuple[Any, Any, str]]]):
         self.blocks: List[List[Tuple[Any, Any, str]]] = [list(block) for block in blocks if block]
         super().__init__(item for block in self.blocks for item in block)
+
+
+def _end_code(end: Tuple[str, Optional[str]]) -> str:
+    """The airport an endpoint (search_name, fallback_code) resolves to: its code, else its search name."""
+    return (end[1] or end[0]).upper()
+
+
+def _distinct_pairs(pairs: List[Tuple[Any, Any]]) -> List[Tuple[Any, Any]]:
+    """pairs without the self searches (HER -> HER). A name end such as ("Istanbul", None) compares by its
+    name, so it never equals a code end and is never dropped against one."""
+    return [(a, b) for a, b in pairs if _end_code(a) != _end_code(b)]
 
 
 class _PlanningMixin:
@@ -473,7 +485,7 @@ class _PlanningMixin:
             return None
         parts = [f"{CATEGORY_NAMES.get(label, label)} ({', '.join(sorted(dates))})"
                  for label, dates in pending.items()]
-        return "Bütçe nedeniyle tam taranamayan aramalar: " + "; ".join(parts)
+        return BUDGET_NOTE_PREFIX + "; ".join(parts)
 
     def no_option_reason(self) -> Optional[str]:
         """Turkish reason why no option was produced, from the flights that were found (P1)."""
@@ -572,7 +584,8 @@ class _PlanningMixin:
         """Plan the searches for the automatic (non fixed-stop) mode. Policy: see the module docstring, step 2."""
         origin, dest = self.places[0], self.places[1]
         o_ends, d_ends = self.endpoints(origin), self.endpoints(dest)
-        direct = [(a, b) for a in o_ends for b in d_ends]
+        # Overlapping ends (Yunanistan -> Girit, HER -> Girit, Girit -> Girit): no HER -> HER search
+        direct = _distinct_pairs([(a, b) for a in o_ends for b in d_ends])
         categories: List[Tuple[str, Optional[float], List[Tuple[Any, Any, str]]]] = [
             ("direct", None, self.round_robin(direct)),
         ]
@@ -639,12 +652,7 @@ class _PlanningMixin:
         is not spent on later endpoints, and run_plan's known-bound sort stays inside each block.
         [] when both ends are single endpoints without tail airports: their queue is unchanged.
         A tail airport is never searched to itself (JSH -> Girit, Girit -> Girit: no JSH -> JSH search)."""
-        def code(end: Tuple[str, Optional[str]]) -> str:
-            return (end[1] or end[0]).upper()
-
-        def distinct(pairs: List[Tuple[Any, Any]]) -> List[Tuple[Any, Any]]:
-            return [(a, b) for a, b in pairs if code(a) != code(b)]
-
+        distinct = _distinct_pairs  # the same self-search filter as the direct category of plan_auto
         hubs = [(hub, hub) for hub in self.hubs]
         o_tail, d_tail = self.tail_ends(self.places[0]), self.tail_ends(self.places[1])
         blocks = [self.round_robin([(hub, end) for hub in hubs]) for end in d_ends[1:]]

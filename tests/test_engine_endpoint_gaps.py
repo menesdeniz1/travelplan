@@ -4,12 +4,15 @@
    same day, one block per endpoint at the end of the hub_chains queue, after the destination endpoint blocks.
 2. A region's airports past VIA_CITY_ENDS (Crete's third airport, JSH) are searched in tail blocks after
    those: origin endpoints / hubs -> JSH (destination), JSH -> destination endpoints / hubs (origin).
+3. Ends that share an airport (Yunanistan -> Girit, HER -> Girit) never search it to itself (no HER -> HER), so
+   no budget goes to such a call; searches without a shared airport keep their exact calls.
 Every first-endpoint search of the main queue comes before any of these blocks, also when known price bounds
 reorder the queue. Single-airport (and two-airport destination) searches keep exactly the queues of the old
 code (reference copy below). No network: fake flight/ground providers and costs, real AirportDB and engine.
 """
 
 import unittest
+from unittest import mock
 
 from test_engine_region_gaps import capture_run, queue_of, record_categories, set_calendar
 from test_route_engine import DAY, make_engine
@@ -20,6 +23,7 @@ from travel_engine.route_engine.constants import (
     BUDGET_SHARE_SIDE_PAIRS,
     LCC_HUBS,
 )
+from travel_engine.route_engine import planning
 from travel_engine.route_engine.planning import _QueueBlocks
 
 LATER = "2026-10-30"
@@ -282,6 +286,58 @@ class ThirdRegionAirportTests(unittest.TestCase):
         engine, flights, _, _ = make_engine({})
         engine.search("Istanbul", "Girit", [DAY], max_stops=0, flight_search_budget=50)
         self.assertEqual({c[1] for c in flights.calls}, {"HER", "CHQ"})
+
+
+# ---------------------------------------------------------------- 3: overlapping ends never search to themselves
+
+def search_calls(origin, destination, budget, filtered=True):
+    """Provider calls of one same-day search; filtered=False recreates the old unfiltered pairs."""
+    pairs_filter = planning._distinct_pairs if filtered else (lambda pairs: list(pairs))
+    with mock.patch.object(planning, "_distinct_pairs", pairs_filter):
+        engine, flights, _, _ = make_engine({})
+        engine.search(origin, destination, [DAY], max_stops=1, flight_search_budget=budget)
+    return flights.calls
+
+
+class SelfSearchTests(unittest.TestCase):
+    OVERLAPPING = (("Yunanistan", "Girit"), ("Girit", "Yunanistan"), ("HER", "Girit"), ("Girit", "Girit"))
+
+    def test_overlapping_ends_have_self_pairs(self):
+        """Guard: these searches do share an airport between their ends (the old code searched HER -> HER)."""
+        for origin, destination in self.OVERLAPPING:
+            with self.subTest(origin=origin, destination=destination):
+                old = search_calls(origin, destination, 200, filtered=False)
+                self.assertTrue([c for c in old if c[0] == c[1]], old)
+
+    def test_no_self_search_and_no_budget_spent_on_it(self):
+        for origin, destination in self.OVERLAPPING:
+            old = [c for c in search_calls(origin, destination, 200, filtered=False) if c[0] != c[1]]
+            for budget in (3, 5, 200):
+                with self.subTest(origin=origin, destination=destination, budget=budget):
+                    calls = search_calls(origin, destination, budget)
+                    self.assertFalse([c for c in calls if c[0] == c[1]], calls)
+                    # The budget goes to the other searches, in their old order
+                    self.assertEqual(calls, old[:budget])
+                    self.assertEqual(len(calls), min(budget, len(old)))
+
+    def test_direct_category_drops_only_self_pairs(self):
+        run, _ = capture_run({}, "Yunanistan", "Girit", [DAY])
+        direct = codes(queue_of(record_categories_and_plan(run), "direct"))
+        o_ends, d_ends = run.endpoints(run.places[0]), run.endpoints(run.places[1])
+        expected = {(a[0], b[0], DAY) for a in o_ends for b in d_ends if a[0] != b[0]}
+        self.assertEqual(set(direct), expected)
+        self.assertEqual(len(direct), len(expected))
+
+    def test_name_end_is_not_dropped(self):
+        """A name end ("Istanbul", None) never matches a code end: Istanbul -> Girit calls are unchanged."""
+        run, _ = capture_run({}, "Istanbul", "Girit", [DAY])
+        self.assertEqual(run.endpoints(run.places[0]), [("Istanbul", None)])
+        for budget in (3, 5, 200):
+            with self.subTest(budget=budget):
+                self.assertEqual(search_calls("Istanbul", "Girit", budget),
+                                 search_calls("Istanbul", "Girit", budget, filtered=False))
+        self.assertEqual(search_calls("Istanbul", "Girit", 3),
+                         [("Istanbul", "HER", DAY), ("Istanbul", "CHQ", DAY), ("Istanbul", "ATH", DAY)])
 
 
 def record_categories_and_plan(run):

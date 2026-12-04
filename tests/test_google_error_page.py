@@ -7,13 +7,20 @@ import json
 import os
 import shutil
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from travel_engine.flight_cache import FlightCache
-from travel_engine.google_budget import get_google_budget
+from travel_engine.google_budget import (
+    PRIORITY_WATCH,
+    _current_priority,
+    get_google_budget,
+    reset_google_budget,
+    set_current_priority,
+)
 from travel_engine.providers import google_flights_provider as gfp
 from travel_engine.providers.google_flights_provider import (
     GoogleFlightsProvider,
@@ -177,9 +184,12 @@ class ErrorPageSearchTests(unittest.TestCase):
         self.assertEqual(health["consecutive_failures"], 1)
         self.assertEqual(health["blocked_cooldown_remaining_secs"], 0.0, "an error page is not a block")
         self.assertEqual(GoogleFlightsProvider.stats()["blocked"], 0)
-        # The reload is part of the same search: one budget unit, one counted page load.
-        self.assertEqual(GoogleFlightsProvider.stats()["page_loads"], 1)
-        self.assertEqual(get_google_budget().stats()["total_granted"], 1)
+        # The reload is a real second Google request: two budget units, two counted page loads, one reload.
+        stats = GoogleFlightsProvider.stats()
+        self.assertEqual(stats["page_loads"], 2)
+        self.assertEqual(stats["reloads"], 1)
+        self.assertEqual(get_google_budget().stats()["total_granted"], 2)
+        self.assertEqual(provider.health_status()["stats"]["reloads"], 1)
         self.assertEqual(FlightCache(self.cache_path).row_count(), 0)
 
         # Neither L1 (same provider) nor L2 (fresh provider) answers: the next search opens the page again.
@@ -196,6 +206,70 @@ class ErrorPageSearchTests(unittest.TestCase):
         self.search(self.provider())
         self.assertEqual(len(self.session.gotos), 2)
         self.assertEqual(self.session.reloads, 2)
+
+    def test_reload_after_error_page_counts_page_load_reload_and_budget(self):
+        self.session.loads = [error_load(), cards_load()]
+        self.assertTrue(self.search(self.provider()))
+        stats = GoogleFlightsProvider.stats()
+        self.assertEqual(stats["page_loads"], 2)
+        self.assertEqual(stats["reloads"], 1)
+        budget = get_google_budget().stats()
+        self.assertEqual(budget["total_granted"], 2)
+        self.assertEqual(budget["daily_count"], 2)
+        self.assertEqual(budget["hourly_by_kind"]["interactive"], 2)
+
+    def test_error_page_with_one_budget_unit_left_does_not_reload(self):
+        reset_google_budget(hourly_limit=1, daily_limit=1)
+        self.session.loads = [error_load(), cards_load()]
+        provider = self.provider()
+        self.assertEqual(self.search(provider), [])
+        self.assertEqual(self.session.reloads, 0, "no budget unit left for the reload")
+        self.assertEqual(provider.last_search_status["status"], "error")
+        stats = GoogleFlightsProvider.stats()
+        self.assertEqual(stats["page_loads"], 1)
+        self.assertEqual(stats["reloads"], 0)
+        budget = get_google_budget().stats()
+        self.assertEqual(budget["total_granted"], 1)
+        self.assertEqual(budget["total_refused"], 1)
+        self.assertEqual(FlightCache(self.cache_path).row_count(), 0)
+
+    def test_reload_takes_budget_unit_with_caller_priority_on_shared_browser(self):
+        """The shared browser runs the page on its own thread; the reload still uses the search's priority."""
+        self.session.loads = [error_load(), cards_load()]
+        provider = self.provider()
+        seen = []
+
+        class FakeWorker:
+            def run(self, job, timeout):
+                box = {}
+                thread = threading.Thread(target=lambda: box.update(value=job(_Browser())))
+                thread.start()
+                thread.join()
+                return box["value"]
+
+        session = self.session
+
+        class _Browser:
+            def new_context(self, **_kw):
+                return SimpleNamespace(new_page=lambda: FakePage(session), close=lambda: None)
+
+        real_take = get_google_budget().take
+
+        def take(kind=None):
+            seen.append(kind)
+            return real_take(kind)
+
+        token = set_current_priority(PRIORITY_WATCH)
+        try:
+            with mock.patch.object(gfp, "_get_browser_worker", return_value=FakeWorker()), \
+                    mock.patch.object(get_google_budget(), "take", side_effect=take):
+                state = provider._scrape_persistent(FLIGHTS_URL, True, "k", 0.0, want_calendar=False)
+        finally:
+            _current_priority.reset(token)
+        self.assertEqual(self.session.reloads, 1)
+        self.assertEqual(seen, [PRIORITY_WATCH])
+        self.assertEqual(state["card_count"], 5)
+        self.assertEqual(GoogleFlightsProvider.stats()["reloads"], 1)
 
     def test_real_no_results_page_stays_no_flights_without_reload(self):
         self.session.loads = [no_results_load()]

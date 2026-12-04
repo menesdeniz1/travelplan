@@ -89,6 +89,41 @@ class AraOnRouteEngineTests(unittest.TestCase):
         self.assertIn("✈️ Direkt uçuş bulunamadı.", reply)
         self.assertIn("🚆 Yan rota bulunamadı.", reply)
 
+    def test_engine_warnings_are_shown_when_nothing_is_found(self):
+        warnings = [
+            "Uçuş araması başarısız: zaman aşımı",
+            "'Atlantis' için havalimanı bulunamadı",
+            "Google uçuş aramalarını geçici olarak engelledi; biraz sonra tekrar deneyin.",
+            "dördüncü uyarı gösterilmez",
+        ]
+        bot = self.make_bot({}, segments={})
+        result = {"options": [], "warnings": warnings, "budget_exhausted": True}
+        with mock.patch.object(bot.trip_planner, "plan_trip", return_value=result):
+            reply = self.ara(bot)
+        self.assertIn("✈️ Direkt uçuş bulunamadı.", reply)
+        self.assertIn("🚆 Yan rota bulunamadı.", reply)
+        self.assertIn("⚠️ Uçuş araması başarısız: zaman aşımı", reply)
+        self.assertIn("⚠️ &#x27;Atlantis&#x27; için havalimanı bulunamadı", reply)
+        self.assertIn("⚠️ Google uçuş aramalarını geçici olarak engelledi", reply)
+        self.assertNotIn("dördüncü uyarı", reply)   # at most the first three
+        self.assertIn("Arama bütçesi doldu", reply)
+
+    def test_without_warnings_the_reply_is_unchanged(self):
+        expected = "\n".join([
+            "🔎 <b>Milano ➔ Barcelona</b> · 28.10.2030",
+            "",
+            "✈️ Direkt uçuş bulunamadı.",
+            "",
+            "🚆 Yan rota bulunamadı.",
+            "",
+            "ℹ️ <i>Her segment ayrı bilet olarak alınır. Bir aksama olursa bağlantı "
+            "kaçabilir; aktarma sürelerini kendiniz kontrol edin.</i>",
+        ])
+        for result in ({"options": []}, {"options": [], "warnings": [], "budget_exhausted": False}):
+            bot = self.make_bot({}, segments={})
+            with mock.patch.object(bot.trip_planner, "plan_trip", return_value=result):
+                self.assertEqual(self.ara(bot), expected)
+
     def test_search_error_sends_the_usual_error_message_and_frees_the_lock(self):
         bot = self.make_bot({**DIRECT, **SIDE})
         with mock.patch.object(self.engine, "search", side_effect=RuntimeError("engine down")):
@@ -148,3 +183,22 @@ class AraOnRouteEngineTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BudgetNoticeTests(unittest.TestCase):
+    def test_budget_message_appears_once_and_failures_keep_their_place(self):
+        from travel_engine.route_engine.constants import BUDGET_NOTE_PREFIX, BUDGET_WARNING
+        from travel_engine.telegram_bot import format_results
+        result = {
+            "options": [],
+            "budget_exhausted": True,
+            "warnings": [BUDGET_WARNING, BUDGET_NOTE_PREFIX + "aktarma merkezleri (2026-12-05)",
+                         "Uçuş araması başarısız: IST ➔ BER (2026-12-05)",
+                         "2 uçuş okunamadı (havalimanı ya da saat bilgisi eksik): IST ➔ BER",
+                         "Google uçuş aramalarını geçici olarak engelledi."],
+        }
+        text = format_results("Istanbul", "Berlin", "2026-12-05", result)
+        self.assertEqual(text.count("Arama bütçesi doldu"), 1, text)
+        self.assertIn("Uçuş araması başarısız", text)
+        self.assertIn("engelledi", text)
+        self.assertNotIn("tam taranamayan", text)

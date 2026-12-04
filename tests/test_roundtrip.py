@@ -1,14 +1,18 @@
 import json
+import random
+import time
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from travel_engine.roundtrip import (
     BADGE_BEST,
     BADGE_CHEAPEST,
     BADGE_FASTEST,
     SIDE_CANDIDATES,
+    _all_pairs,
     cheapest_side_combo,
     combine_roundtrip,
+    option_price,
 )
 
 
@@ -268,6 +272,114 @@ class CheapestSideComboTests(unittest.TestCase):
         self.assertIsNone(cheapest_side_combo([side], [short_stay], SIDE_KINDS, min_stay_hours=24))
         self.assertIsNotNone(cheapest_side_combo([side], [short_stay], SIDE_KINDS))
         self.assertIsNone(cheapest_side_combo([side], [RET_LATE], SIDE_KINDS, max_stay_days=1))
+
+
+def _reference_cheapest_side_combo(outbound_options, return_options, side_kinds, min_stay_hours=0.0,
+                                   max_stay_days=None, time_value_try_per_hour=150.0):
+    """Build every pair, sort by (total_try, sort key) and take the first eligible one."""
+    kinds = frozenset(side_kinds)
+    for _, item in sorted(
+            _all_pairs(outbound_options, return_options, min_stay_hours, max_stay_days,
+                       time_value_try_per_hour, extra_kinds=kinds),
+            key=lambda pair: (pair[1]["combo"]["total_try"], pair[0])):
+        combo = item["combo"]
+        out, ret = combo["outbound"], combo["return"]
+        if out.get("kind") not in kinds and ret.get("kind") not in kinds:
+            continue
+        if option_price(out) is None or option_price(ret) is None:
+            continue
+        return combo
+    return None
+
+
+_RANDOM_KINDS = ("direct", "via_single_ticket", "side_route", "ground", "via_separate", "multi_flight")
+_BASE = datetime(2026, 10, 20, 0, 0)
+
+
+def _random_option(rng, day_offset):
+    depart = _BASE + timedelta(days=day_offset, hours=rng.randrange(0, 48))
+    arrive = depart + timedelta(minutes=rng.choice((60, 90, 120, 300, 720)))
+    option = {
+        "kind": rng.choice(_RANDOM_KINDS),
+        "depart_at": depart.isoformat(),
+        "arrive_at": arrive.isoformat(),
+        # few distinct prices and scores, some with cents, so totals, scores, stays and labels tie often
+        "true_total_try": rng.choice((100, 200, 250, 300, 0.1, 0.2, 100.005, 199.995, 300.3)),
+        "duration_mins": rng.choice((60, 120, None)),
+    }
+    if rng.random() < 0.8:
+        option["score"] = rng.choice((1000, 1500, 2000, 1000.004, 999.996))
+    roll = rng.random()
+    if roll < 0.15:
+        option["unknown_price_legs"] = 1
+    elif roll < 0.3:
+        option["unknown_price_legs"] = 0
+    elif roll < 0.4:
+        option["price_complete"] = False
+    if rng.random() < 0.3:  # an aware UTC pair three hours behind the local strings
+        option["depart_utc"] = (depart - timedelta(hours=3)).isoformat() + "+00:00"
+        option["arrive_utc"] = (arrive - timedelta(hours=3)).isoformat() + "+00:00"
+    if rng.random() < 0.05:
+        option["true_total_try"] = None
+    return option
+
+
+class CheapestSideComboReferenceTests(unittest.TestCase):
+    def test_matches_building_and_sorting_every_pair(self):
+        rng = random.Random(20261204)
+        found = 0
+        for case in range(400):
+            outs = [_random_option(rng, 0) for _ in range(rng.randrange(0, 45))]
+            rets = [_random_option(rng, rng.choice((0, 1, 2))) for _ in range(rng.randrange(0, 45))]
+            if rng.random() < 0.3:
+                rets.extend(rng.sample(rets, min(len(rets), 3)))  # the same dict twice on one side
+            kinds = rng.choice((SIDE_KINDS, ("side_route",), ("ground", "via_separate"), ()))
+            kwargs = {
+                "min_stay_hours": rng.choice((0, 0, 5, 24, -3, None)),
+                "max_stay_days": rng.choice((None, None, 1, 2.5)),
+                "time_value_try_per_hour": rng.choice((150.0, 0.0, 333.3)),
+            }
+            expected = _reference_cheapest_side_combo(outs, rets, kinds, **kwargs)
+            actual = cheapest_side_combo(outs, rets, kinds, **kwargs)
+            with self.subTest(case=case):
+                if expected is None:
+                    self.assertIsNone(actual)
+                    continue
+                found += 1
+                self.assertIs(actual["outbound"], expected["outbound"])
+                self.assertIs(actual["return"], expected["return"])
+                self.assertEqual(actual, expected)
+        self.assertGreater(found, 100)  # the comparison is not vacuous
+
+    def test_ties_go_to_the_reference_order(self):
+        a = _opt("side_route", "2026-10-20T06:00", "2026-10-20T12:00", 500, score=900)
+        b = _opt("side_route", "2026-10-20T06:00", "2026-10-20T12:00", 500, score=900)
+        r1 = _opt("direct", "2026-10-23T18:00", "2026-10-23T20:00", 1000, score=1100)
+        r2 = _opt("direct", "2026-10-23T18:00", "2026-10-23T20:00", 1000, score=1100)
+        for outs, rets in (([a, b], [r1, r2]), ([b, a], [r2, r1])):
+            combo = cheapest_side_combo(outs, rets, SIDE_KINDS)
+            expected = _reference_cheapest_side_combo(outs, rets, SIDE_KINDS)
+            self.assertIs(combo["outbound"], outs[0])
+            self.assertIs(combo["return"], rets[0])
+            self.assertEqual(combo, expected)
+
+    def test_500_side_routes_per_side_is_fast(self):
+        rng = random.Random(7)
+
+        def side(day_offset):
+            depart = _BASE + timedelta(days=day_offset, hours=rng.randrange(0, 72))
+            return _opt(rng.choice(SIDE_KINDS), depart.isoformat(), (depart + timedelta(hours=8)).isoformat(),
+                        round(rng.uniform(300, 5000), 2), score=round(rng.uniform(1000, 9000), 2),
+                        unknown_price_legs=0)
+
+        outs = [side(0) for _ in range(500)]
+        rets = [side(2) for _ in range(500)]
+        started = time.perf_counter()
+        combo = cheapest_side_combo(outs, rets, SIDE_KINDS, min_stay_hours=24)
+        elapsed = time.perf_counter() - started
+        self.assertIsNotNone(combo)
+        self.assertLess(elapsed, 0.5)
+        self.assertEqual(combo, _reference_cheapest_side_combo(outs, rets, SIDE_KINDS, min_stay_hours=24))
 
 
 if __name__ == "__main__":
