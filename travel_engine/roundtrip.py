@@ -35,6 +35,7 @@ from __future__ import annotations
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from travel_engine.money import add_try_money
 
 SIDE_CANDIDATES = 30
 
@@ -210,6 +211,7 @@ def combine_roundtrip(
                 "label": f"Gidiş: {_label(out.option)} + Dönüş: {_label(ret.option)}",
                 "badges": [],
             }
+            add_try_money(combo, "total_try")
             travel = out.duration_mins + ret.duration_mins
             pairs.append(((score, total, stay_hours, combo["label"]), {"combo": combo, "travel": travel}))
 

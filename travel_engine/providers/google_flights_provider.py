@@ -22,6 +22,7 @@ from collections import deque
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
+from ..money import ensure_flight_card_price, try_money
 from ..airports import METRO_GROUPS, CITY_CODES, AirportDB, _metro_name, haversine_km, turkish_name
 
 
@@ -1860,6 +1861,8 @@ class GoogleFlightsProvider:
             if not final_list[0].get("badge"):
                 final_list[0]["badge"] = "🏷️ En Uygun Fiyat"
 
+        for card in final_list:
+            ensure_flight_card_price(card)  # total_price (TRY Money) next to total_price_try
         return final_list
 
     def _parse_flight_item(self, text: str, google_url: str, trip_label: str, observed_at: Optional[str] = None) -> Optional[Dict[str, Any]]:
@@ -1952,6 +1955,7 @@ class GoogleFlightsProvider:
             "is_direct": is_direct,
             "layover_info": layover_info,
             "total_price_try": price_val,
+            "total_price": try_money(price_val),
             "currency": "TRY",
             "trip_type": trip_label,
             "badge": None,

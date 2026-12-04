@@ -336,6 +336,17 @@ Tüm uçlar `http://localhost:8085` altındadır. Yanıtlar JSON'dur (UTF-8). Ta
 | `/api/alerts/clear` | — | Uyarı geçmişini temizler. |
 | `/api/settings/telegram` | `bot_token`, `chat_id`, `enabled`, `test` (true ise test mesajı gönderir) | Telegram ayarlarını kaydeder. |
 
+### Fiyat alanları (tutar + para birimi)
+
+Yanıtlardaki eski `*_try` sayıları (₺) aynen durur; yanlarında `{"amount": …, "currency": "…"}` biçiminde yeni alanlar vardır:
+
+- Bacak ve kara segmenti: `price` (kaynağın kendi para birimindeki fiyat; ör. RegioJet `{"amount": 12.9, "currency": "EUR"}`; fiyat bilinmiyorsa `null`) `price_try` ile birlikte; `price_from` (TRY) `price_from_try` ile birlikte.
+- Seçenek: `total`, `true_total`, `total_lower_bound` (TRY) → `total_try`, `true_total_try`, `total_lower_bound_try`. Gidiş-dönüş kombinasyonu `total`, esnek tarih satırı `best_true_total`, tur keşfi satırı `true_total` ve `diff_vs_baseline`, fiyat matrisi `max_saving`, kümeler `avg_price`.
+- Uçuş kartı (`/api/live-flights`): `total_price` (TRY) → `total_price_try`.
+- Takip, uyarı ve fiyat geçmişi kayıtları: `currency` (`"TRY"`; alanı olmayan eski kayıtlar TRY sayılır).
+
+İstek parametreleri (`budget`, `target_budget_try`, `direct_budget_try`, `time_value_try_per_hour` …) değişmedi. Ayrıntı: `docs/ARCHITECTURE.md` §6.1.
+
 ---
 
 ## Dosya yapısı (özet)

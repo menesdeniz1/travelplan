@@ -19,6 +19,7 @@ import re
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from travel_engine.money import ensure_flight_card_price
 from travel_engine.providers.rail_bus_provider import (
     ScheduledSegment,
     segment_from_dict,
@@ -125,6 +126,15 @@ def _serialize_response(category: str, method: str, response: Any) -> Any:
     return response
 
 
+def _with_flight_money(cards: Any) -> Any:
+    """``cards`` with ``total_price`` (TRY Money) on every flight card that lacks it, in every mode, so record,
+    replay and passthrough return the same shape (see travel_engine/money.py)."""
+    if isinstance(cards, list):
+        for card in cards:
+            ensure_flight_card_price(card)
+    return cards
+
+
 def _deserialize_response(category: str, method: str, data: Any) -> Any:
     """Reconstruct domain objects from stored JSON data."""
     if data is None:
@@ -149,7 +159,11 @@ def _deserialize_response(category: str, method: str, data: Any) -> Any:
 
     # Flight searches or dictionary returns
     if isinstance(data, list):
-        return copy.deepcopy(data)
+        items = copy.deepcopy(data)
+        if method == "search_flights":
+            # Cassettes recorded before the money model have no total_price: derive it from total_price_try
+            _with_flight_money(items)
+        return items
     if isinstance(data, dict):
         return copy.deepcopy(data)
     return data
@@ -400,21 +414,21 @@ class RecordReplayFlightProvider(BaseRecordReplayWrapper):
                 **kwargs,
             )
             self._record_call("search_flights", params, res)
-            return res
+            return _with_flight_money(res)
 
         if self.mode == "replay":
             return self._replay_call("search_flights", params, empty_factory=list)
 
         # Passthrough
         if self._provider is not None:
-            return self._provider.search_flights(
+            return _with_flight_money(self._provider.search_flights(
                 origin=origin,
                 destination=destination,
                 departure_date=departure_date,
                 return_date=return_date,
                 trip_type=trip_type,
                 **kwargs,
-            )
+            ))
         return []
 
     def get_calendar_prices(

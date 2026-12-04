@@ -77,6 +77,7 @@ Tek bir süreç çalışır: sunucu. Telegram, tarama ve HTTP istekleri aynı s�
 | `travel_engine/flight_cache.py` | `flight_cache.db`: Google Flights ayrıştırılmış sonuçları ve takvim fiyatları için L2 kalıcı SQLite önbelleği. |
 | `travel_engine/ground_cache.py` | `ground_cache.db`: Kara yolu yanıtları için gün bazlı kalıcı SQLite önbelleği. |
 | `travel_engine/fx.py` | EUR→TRY (ve CZK/HUF/PLN→TRY) kurları. |
+| `travel_engine/money.py` | `Money(amount, currency)` ve eski `*_try` alanlarının yanına Money alanlarını ekleyen yardımcılar (§6.1). |
 | `travel_engine/storage.py` | SQLite erişimi, şema, eski JSON içe aktarma. |
 | `travel_engine/tracker.py` | Takipler (`PriceTracker`). `TripWatch` modelini saklar. |
 | `travel_engine/price_history.py` | Fiyat geçmişi ve ±3 günlük tarih matrisi. |
@@ -278,6 +279,35 @@ Her kara bacağı `source` (`live`, `flixbus`, `trenitalia`, `transitous`, `goog
 - **Risk:** ayrı biletli bağlantılarda pay süresi, gece geçişi, son sefer ve tahmini bacak sayısı → düşük / orta / yüksek ve gerekçe listesi.
 - Her değer `is_estimated` ile işaretlenir; arayüz "tahmini" etiketini bu bayraktan çıkarır.
 - Tablolar modül başında elle girilmiş "kaba tahmin" değerleridir. Gözden geçirilmeleri gerekir.
+
+### 6.1 Para modeli (`money.py`)
+
+Fiyat "tutar + para birimi" olarak da taşınır. Geçiş ekleyicidir: eski `*_try` sayıları aynı değerle kalır; motorun iç hesabı (toplam, puan, sıralama, bütçe karşılaştırması, golden skorlar) yalnızca bu TRY sayılarını okur.
+
+- `Money(amount, currency)`: değişmez; `amount` sonlu sayı (negatif olabilir, ör. fark), `currency` ISO 4217 üç büyük harf. `to_dict()` → `{"amount", "currency"}`, `from_dict`, `Money.try_(x)`. `to_try(money)` ve `convert(money, para_birimi)` `fx`'in bugünkü kurlarını kullanır (EUR, CZK, HUF, PLN, TRY; bilinmeyen birimde `None`); ağ çağrısı eklemez.
+- Alanlar tek noktadan üretilir: `price_field`, `original_price`, `try_money`, `add_try_money`, `ensure_leg_price`, `ensure_flight_card_price`, `record_currency`.
+
+| Sözlük | Eski alan | Yeni alan | Üreten |
+| :--- | :--- | :--- | :--- |
+| `ScheduledSegment.to_dict()` | `price_try`, `price_eur`, `price_from_try` | `price` (özgün birim), `price_from` (TRY) | `rail_bus_provider.ScheduledSegment` (`price`/`price_from` özellikleri, alanlardan türetilir) |
+| Seçenek bacağı | `price_try`, `price_from_try` | `price` (özgün birim), `price_from` (TRY) | `route_engine._serialise_leg`; başka motordan gelen bacakta `trip_planner._with_station_names` |
+| Seçenek | `total_try`, `true_total_try`, `total_lower_bound_try` | `total`, `true_total`, `total_lower_bound` (TRY) | `route_engine._option`, `trip_planner._map_engine_option` |
+| Gidiş-dönüş kombinasyonu | `total_try` | `total` | `roundtrip.combine_roundtrip` |
+| Esnek tarih (`flex.by_date`) | `best_true_total_try` | `best_true_total` | `flexdates.cheapest_by_date` |
+| Tur keşfi satırı | `true_total_try`, `diff_vs_baseline_try` | `true_total`, `diff_vs_baseline` | `tour_explore.explore_tour` |
+| Uçuş kartı | `total_price_try` (+ eski `currency: "TRY"`) | `total_price` | `google_flights_provider` (kart ve `_filter_and_rank`), `flight_cache.get_results`, `replay` |
+| Fiyat matrisi | `max_saving_try` | `max_saving` | `price_history.get_date_matrix` |
+| `/api/clusters` havalimanı | `avg_price_try` | `avg_price` | `server_v2` |
+| Takip (`watches`) | `target_budget_try`, `direct_budget_try`, `latest_price`, … | `currency` (`"TRY"`) | `models.TripWatch` |
+| Uyarı (`alerts`) | `current_price`, `target_budget`, `saving` | `currency` (`"TRY"`) | `notifier.send_alert`, `send_multimodal_alert` |
+| Fiyat geçmişi noktası | `price` | `currency` (`"TRY"`) | `price_history.record_price` |
+
+- **Değişmez:** `price` yoksa (`None`) `price_try` de `None`'dır. `price.currency == "TRY"` ise `price.amount == price_try`. Değilse `price_try`, fiyatın okunduğu andaki kurla çevrilmiş değerdir; para modeli onu yeniden çevirmez.
+- **Özgün para birimi:** kara kaynakları euro fiyatı `price_eur` alanında tuttuğu için `price` buradan türetilir (`price_eur` varsa EUR, yoksa `price_try` → TRY). RegioJet, FlixBus, Trenitalia, Google Haritalar (€ gösterirse) ve mesafe tahmini EUR; statik tablo, obilet ve Google Flights TRY. Uçuş ve transfer bacakları TRY'dir. obilet sefer sayfası TRY dışı "başlayan" fiyatı TRY'ye çevirir; `price_from` bu yüzden hep TRY'dir.
+- **Toplamlar** gösterim para birimindedir (TRY): farklı birimdeki bacaklar `price_try` üzerinden toplanır.
+- **Eski kayıtlar:** `price` alanı olmayan önbellek (`ground_cache`, `flight_cache`) ve kaset kayıtları okunurken alan eldeki alanlardan türetilir. `currency` alanı olmayan takip, uyarı ve fiyat geçmişi kayıtları TRY sayılır (`record_currency`). Şema sürümü değişmedi; migrasyon yok.
+- `cost_breakdown` kalemleri (`tickets`, `baggage`, `transfers`, `hotel`, `total`) `_try` soneki taşımaz, TRY'dir; değiştirilmedi. `rank_total_try` yalnızca sıralama değeridir, Money eşi yoktur.
+- **Geçiş önerisi (karar değil):** arayüz ve Telegram yeni alanları okumaya geçtikten sonra bir sürüm boyunca iki alan birlikte yayınlanır; Faz 4'teki çok para birimli arayüzle birlikte `*_try` alanları API yanıtlarından kaldırılabilir (ör. API v2). Motorun iç TRY sayıları ve SQLite gövdelerindeki `*_try` alanları bundan ayrı, ancak tüm okuyucular Money'ye geçince kaldırılmalıdır.
 
 ---
 

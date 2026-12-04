@@ -41,6 +41,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
+from travel_engine.money import ensure_flight_card_price
 from travel_engine.storage import BUSY_TIMEOUT_MS, is_test_run, retry_on_busy, test_run_temp_dir
 
 logger = logging.getLogger(__name__)
@@ -215,6 +216,10 @@ class FlightCache:
                 return None
             status, payload, stored_at = rows[0]
             parsed_results = json.loads(payload)
+            if isinstance(parsed_results, list):
+                # Rows written before the money model have no total_price: derive it from total_price_try
+                for r in parsed_results:
+                    ensure_flight_card_price(r)
             if isinstance(parsed_results, list) and stored_at:
                 try:
                     fallback_iso = datetime.fromtimestamp(stored_at, tz=timezone.utc).isoformat(timespec="seconds")

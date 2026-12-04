@@ -48,7 +48,8 @@ class StoragePolicyTests(_TempDirCase):
         self.assertTrue(cache.put_results(ROUTE, "2026-12-15", "ok", [CARD]))
         hit = cache.get_results(ROUTE, "2026-12-15")
         self.assertEqual(hit["status"], "ok")
-        self.assertEqual(hit["results"], [CARD])
+        # total_price (TRY Money) is derived on read for rows stored without it (money model)
+        self.assertEqual(hit["results"], [dict(CARD, total_price={"amount": 4200.0, "currency": "TRY"})])
 
     def test_no_flights_is_cached_with_an_empty_list(self):
         cache = self.cache()

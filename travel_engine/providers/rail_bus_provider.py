@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, List, Optional, Dict, Sequence, Tuple
 from datetime import datetime, timedelta
 from travel_engine import fx
+from travel_engine.money import Money, original_price, price_field, try_money
 from travel_engine import ground_cache as ground_cache_module
 from travel_engine.airports import Airport, AirportDB, haversine_km
 from travel_engine.geo_clusters import GeoClusterRegistry
@@ -241,6 +242,18 @@ class ScheduledSegment:
     arrival_day_offset: int = 0
     note: Optional[str] = None
 
+    @property
+    def price(self) -> Optional[Money]:
+        """The fare in the currency the source gave it (EUR when ``price_eur`` is set, else TRY), or None
+        when ``price_try`` is unknown. Derived, so old cache and replay records without it get it too."""
+        return original_price(self.price_try, self.price_eur)
+
+    @property
+    def price_from(self) -> Optional[Money]:
+        """``price_from_try`` as lira Money, or None."""
+        value = try_money(self.price_from_try)
+        return None if value is None else Money.from_dict(value)
+
     def to_dict(self) -> Dict:
         return {
             "origin_station": self.origin_station,
@@ -259,6 +272,8 @@ class ScheduledSegment:
             "origin_station_name": self.origin_station_name,
             "dest_station_name": self.dest_station_name,
             "price_from_try": self.price_from_try,
+            "price": price_field(self.price_try, self.price),
+            "price_from": try_money(self.price_from_try),
             "vehicle_types": list(self.vehicle_types),
             "arrival_day_offset": self.arrival_day_offset,
             "note": self.note,
