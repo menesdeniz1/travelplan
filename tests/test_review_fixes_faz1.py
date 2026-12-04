@@ -59,16 +59,15 @@ class ClassicMultimodalBudgetTests(_ClassicBase):
 class ClassicMultimodalRoundTripTests(_ClassicBase):
     """Finding 2: a round-trip classic watch does not compare one-way side routes with its prices."""
 
-    def test_round_trip_watch_skips_the_multimodal_check(self):
+    def test_round_trip_watch_compares_only_round_trip_combinations(self):
+        # The planner also searches the return; there is no return here, so no outbound + return
+        # combination and no alert, although the one-way side route (1500) is under the budget.
         notifier = RecordingNotifier()
         daemon, watch = self.make(notifier, trip_type="roundtrip", return_date="2026-11-04")
-        with self.assertLogs("DaemonTracker", level="INFO") as logs:
-            res = daemon.scan_watch(watch)
+        res = daemon.scan_watch(watch)
         self.assertEqual(notifier.multimodal, [])
-        self.assertEqual(self.plan_calls, [])
+        self.assertEqual([c.get("return_dates") for c in self.plan_calls], [["2026-11-04"]])
         self.assertFalse(res["triggered"])        # direct 9000 is over the 6000 budget
-        skipped = [line for line in logs.output if "round-trip" in line]
-        self.assertEqual(len(skipped), 1)
 
     def test_round_trip_watch_without_a_return_date_keeps_the_check(self):
         # Such a watch is searched one way, so its prices are one-way prices

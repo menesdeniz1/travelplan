@@ -370,7 +370,7 @@ Konum: `TRAVELPLAN_DB` veya eski JSON yolunun bulunduğu klasördeki `travelplan
 | `watches` | Takip kayıtları (JSON gövdeli): rota, bütçeler, `trip_query`, okumalar, son uyarı bilgisi. |
 | `price_history` | Fiyat gözlemleri (JSON gövdeli). |
 | `alerts` | Uyarılar (JSON gövdeli); en fazla 50 satır tutulur. |
-| `meta` | `schema_version` (`1`) ve `migrated:<ad>` işaretleri. |
+| `meta` | `schema_version` (`1`), `migrated:<ad>` işaretleri ve bekleyen uyarı tekilleştirme kayıtları (`alert_dedupe:<anahtar>` → Telegram'a ulaşmamış web uyarısının kimliği; teslimde silinir, 30 günde süresi dolar). |
 
 - `Store`: her işlem kendi bağlantısını açar ve kapatır (Windows'ta açık bağlantı dosya kilidi tutar). Yazmalar `BEGIN IMMEDIATE` ile yapılır; `busy_timeout` 10 sn.
 - Aynı süreçteki iş parçacıkları `RLock` ile sıralanır; süreçler arası sıralama SQLite'a bırakılır.
@@ -404,14 +404,15 @@ Konum: `TRAVELPLAN_DB` veya eski JSON yolunun bulunduğu klasördeki `travelplan
 ## 9. Takip, tarama ve uyarılar
 
 ### 9.1 Takip türleri
-- **Klasik takip** (`trip_query` yok): `target_budget_try` ve `include_multimodal`. Doğrudan uçuş sağlayıcıdan (`search_flights`) taranır. `include_multimodal` açıksa çok modlu fırsat `TripPlanner.plan_trip` (rota motoru) ile yalnızca gidiş tarihi için aranır; çok modlu fiyat, kurallı takipteki yan yol fiyatıyla aynı alandır (en ucuz yan yol; bilet fiyatı bilinmeyen seçenek fiyatsız sayılır). Bu arama `CLASSIC_MM_FLIGHT_BUDGET = 6` uçuş araması ve `CLASSIC_MM_MAX_STOPS = 1` ara durakla sınırlıdır (Google kotası). Dönüş tarihi olan gidiş-dönüş takipte çok modlu kısım atlanır (yan rotalar tek yöndür; gidiş-dönüş fiyatıyla karşılaştırılamaz). Planlayıcı verilmemişse çok modlu kısım atlanır ve süreç başına bir kez uyarı loglanır.
+- **Klasik takip** (`trip_query` yok): `target_budget_try` ve `include_multimodal`. Doğrudan uçuş sağlayıcıdan (`search_flights`) taranır. `include_multimodal` açıksa çok modlu fırsat `TripPlanner.plan_trip` (rota motoru) ile yalnızca gidiş tarihi için aranır; çok modlu fiyat, kurallı takipteki yan yol fiyatıyla aynı alandır (en ucuz yan yol; bilet fiyatı bilinmeyen seçenek fiyatsız sayılır). Bu arama `CLASSIC_MM_FLIGHT_BUDGET = 6` uçuş araması ve `CLASSIC_MM_MAX_STOPS = 1` ara durakla sınırlıdır (Google kotası). Dönüş tarihi olan gidiş-dönüş takipte planlayıcı dönüş tarihini de arar (`return_dates`) ve çok modlu fiyat en ucuz gidiş + dönüş kombinasyonunun toplamıdır (doğrudan fiyat zaten gidiş-dönüş fiyatıdır). Kurallı gidiş-dönüş takipten farklı olarak yalnızca en az bir tarafı yan yol (`ROUTE_SIDE_KINDS`) olan ve iki tarafının da bilet fiyatları bilinen kombinasyonlar sayılır; iki tarafın bilinmeyen ek masrafları uyarı notunda birleşir; uçuş arama sınırı her yönün aramasına ayrı uygulanır (en fazla 2 × 6), kombinasyon yoksa uyarı yoktur. Uyarının aşama özeti "Gidiş-dönüş (gidiş + dönüş toplamı)" başlığıyla önce gidiş, sonra dönüş bacaklarını listeler. Planlayıcı verilmemişse çok modlu kısım atlanır ve süreç başına bir kez uyarı loglanır.
 - **Kurallı takip** (`trip_query` var): `TRIP_QUERY_KEYS` içindeki anahtarlar `TripPlanner.plan_trip`'e iletilir. Doğrudan bütçesi (`direct_budget_try`) ve yan yol bütçesi (`target_budget_try`) ayrıdır. `return_dates` varsa yan yol bütçesi gidiş + dönüş toplamına göre karşılaştırılır.
 
 ### 9.2 Tarama
 - `DaemonTracker.scan_watch`: planı alır, en ucuz doğrudan ve yan yol seçeneklerini bulur. Fiyat okumasını takip geçmişine ekler.
 - **Uyarı kuralı (kurallı takip):** doğrudan fiyat ≤ doğrudan bütçe veya yan yol fiyatı ≤ yan yol bütçesi **ve** o kategorinin fiyatı son bildirilen fiyattan düşük ise bildirim gönderilir (`_should_alert`).
 - **Uyarı kuralı (klasik takip):** doğrudan fiyat ≤ hedef bütçe ise uçuş uyarısı. Çok modlu: fiyat ≤ hedef bütçe veya (tasarruf = doğrudan fiyat − çok modlu fiyat > 1.000 ₺ ve çok modlu fiyat doğrudan fiyattan düşük). Koşul dışına çıkan fiyat son çok modlu uyarıyı sıfırlar (re-arm); Telegram gönderimi başarısızsa sonraki tarama yeniden dener (`_AlertClaim`).
-- Uyarılar `notifier` üzerinden hem `alerts` tablosuna hem (yapılandırılmışsa) Telegram'a gider.
+- Uyarı gönderimi (`send_alert` / `send_multimodal_alert`) istisna atarsa bu, Telegram başarısızlığı gibi sayılır: talep bırakılır, son bildirilen fiyat teslim edilmiş son fiyata döner, istisna loglanır ve tarama sürer; sonraki tarama yeniden dener.
+- Uyarılar `notifier` üzerinden hem `alerts` tablosuna hem (yapılandırılmışsa) Telegram'a gider. Telegram'a ulaşmamış bir uyarının yeniden denemesi (`dedupe_key`) ikinci web kaydı yazmaz; bekleyen anahtar `meta` tablosunda tutulduğu için bu, `alerts` tablosunun 50 satır sınırından bağımsızdır (uyarı pencereden düştüyse yalnızca Telegram yeniden denenir).
 - `scan_all_watches`: yalnızca aktif takipleri tarar; taramalar arasında 1 sn bekler. Önce `tracker.load(prune=True)` ile başka süreçte silinen takipleri düşürür.
 
 ### 9.3 Zamanlama
