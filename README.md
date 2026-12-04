@@ -39,7 +39,7 @@ Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir r
 
 - **Kapsam:** Avrupa şehirleri ve Türkiye. Çok kullanıcı, hesap sistemi ve bilet satışı yoktur; araç yalnızca arar ve resmi satış sitelerine yönlendirir.
 - **Çalışma yeri:** Kendi bilgisayarınızda, yalnızca `127.0.0.1` üzerinde.
-- **Durum ve planlar:** güncel yol haritası [docs/ROADMAP_V3.md](docs/ROADMAP_V3.md) (Aralık 2026; açık kalan işler ve sıradaki adımlar). [ROADMAP.md](ROADMAP.md) Ekim 2026'ya kadarki fazların geçmiş kaydıdır. Mimari ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Faz 2 veri kaynağı araştırması: [docs/FAZ2_VERI_KAYNAKLARI.md](docs/FAZ2_VERI_KAYNAKLARI.md).
+- **Durum ve planlar:** güncel yol haritası [docs/ROADMAP_V3.md](docs/ROADMAP_V3.md) (Aralık 2026; açık kalan işler ve sıradaki adımlar). Onun dayandığı kapsam tanımı [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md) (21 Ekim 2026). [ROADMAP.md](ROADMAP.md) Ekim 2026'ya kadarki fazların geçmiş kaydıdır. Mimari ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Faz 2 veri kaynağı araştırması: [docs/FAZ2_VERI_KAYNAKLARI.md](docs/FAZ2_VERI_KAYNAKLARI.md).
 
 ---
 
@@ -363,6 +363,7 @@ static/css/app.css            Arayüz stilleri
 static/js/app.js              Arayüz betiği (Gezi Planı, hızlı arama, takipler, Leaflet haritası)
 ROADMAP.md                    Ekim 2026'ya kadarki fazlar (geçmiş kayıt)
 docs/ROADMAP_V3.md            Güncel yol haritası, açık işler
+docs/ROADMAP_V2.md            Kapsam tanımı (21 Ekim 2026)
 docs/FAZ2_VERI_KAYNAKLARI.md  Faz 2 veri kaynağı araştırması
 docs/ARCHITECTURE.md          Mimari ve akışlar
 docs/examples/plan.md         Kabul örneği: eski seyahat planı (Gidiş 2 senaryosu)

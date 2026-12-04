@@ -1,6 +1,6 @@
 # TravelPlan: Mimari
 
-Bu belge, kodu ilk kez okuyan bir geliştiricinin sistemi anlaması için yazıldı. Ürün kapsamı ve planlar [ROADMAP.md](../ROADMAP.md), kullanım ve kurulum [README.md](../README.md) içindedir. Burada yer alan sayılar ve eşikler kaynak koddan alınmıştır; kod değişirse bu belge de güncellenmelidir.
+Bu belge, kodu ilk kez okuyan bir geliştiricinin sistemi anlaması için yazıldı. Güncel durum ve planlar [ROADMAP_V3.md](ROADMAP_V3.md) (kapsam tanımı [ROADMAP_V2.md](ROADMAP_V2.md); Ekim 2026'ya kadarki fazların geçmiş kaydı [ROADMAP.md](../ROADMAP.md)), kullanım ve kurulum [README.md](../README.md) içindedir. Burada yer alan sayılar ve eşikler kaynak koddan alınmıştır; kod değişirse bu belge de güncellenmelidir.
 
 ---
 
