@@ -334,7 +334,11 @@ class TrenitaliaProvider:
     (live times), ``price_eur`` set to the fare from the service, ``price_try`` converted with ``fx``
     and ``price_is_estimated=False``. A trip with no fare has ``price_eur`` and ``price_try`` None.
     ``operator`` joins the train acronyms and names ("FR 9731", "RE 2627 + RV 3503").
+
+    A ``GroundSource`` (travel_engine/providers/base.py).
     """
+
+    name = SOURCE
 
     def __init__(
         self,
@@ -369,13 +373,17 @@ class TrenitaliaProvider:
         earliest_dep_time: Optional[str] = None,
         max_results: int = 6,
         max_transfers: int = 1,
+        *,
+        from_coord: Optional[Tuple[float, float]] = None,
+        to_coord: Optional[Tuple[float, float]] = None,
     ) -> Optional[List[ScheduledSegment]]:
         """Trenitalia trains on ``date_str`` (YYYY-MM-DD), sorted by departure.
 
         Returns ``[]`` when both places resolve but no train matches, and ``None`` when a place cannot
         be resolved, the date or time is malformed, or the service failed (network, HTTP 403/429,
         cooldown, unexpected response). Trains with more than ``max_transfers`` changes are skipped.
-        ``earliest_dep_time`` ("HH:MM") drops earlier departures.
+        ``earliest_dep_time`` ("HH:MM") drops earlier departures. ``from_coord``/``to_coord`` are accepted
+        for the common ``GroundSource`` signature and not used.
         """
         try:
             datetime.strptime(str(date_str), "%Y-%m-%d")

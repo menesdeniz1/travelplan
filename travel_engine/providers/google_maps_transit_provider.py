@@ -542,7 +542,11 @@ class GoogleMapsTransitProvider:
     with no transit route; ``None`` means the lookup failed, is blocked or cannot be timed (the
     origin's time zone is unknown). ``fetch_page`` replaces the browser in tests:
     ``fetch_page(url, locale=..., timezone_id=..., wait_ms=...) -> (final_url, text)``.
+
+    A ``GroundSource`` (travel_engine/providers/base.py); ``from_coord``/``to_coord`` are accepted and not used.
     """
+
+    name = SOURCE
 
     def __init__(
         self,

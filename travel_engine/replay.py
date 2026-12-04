@@ -325,7 +325,7 @@ class BaseRecordReplayWrapper:
 
 
 class RecordReplayFlightProvider(BaseRecordReplayWrapper):
-    """Flight provider wrapper implementing recording and replaying."""
+    """Flight provider wrapper implementing recording and replaying; a ``FlightProvider`` (providers/base.py)."""
 
     def __init__(
         self,
@@ -450,7 +450,7 @@ class RecordReplayFlightProvider(BaseRecordReplayWrapper):
 
 
 class RecordReplayGroundProvider(BaseRecordReplayWrapper):
-    """Ground provider wrapper implementing recording and replaying."""
+    """Ground provider wrapper implementing recording and replaying; a ``GroundProvider`` (providers/base.py)."""
 
     def __init__(
         self,

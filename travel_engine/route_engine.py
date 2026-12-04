@@ -164,6 +164,7 @@ from zoneinfo import ZoneInfo
 
 from travel_engine import airports as _airports
 from travel_engine.airports import Airport, AirportDB, _city_table_country, haversine_km
+from travel_engine.providers.base import FlightProvider, GroundProvider
 from travel_engine.providers.rail_bus_provider import DEFAULT_MAPS_BUDGET, MapsBudget
 from travel_engine.trace import SearchTrace
 from travel_engine.multimodal_router import (
@@ -2789,7 +2790,8 @@ def _violates_schengen(state: _State, db: AirportDB) -> bool:
 class RouteEngine:
     """Ranks multi-leg chains (flight, train, bus, airport transfer) from origin to destination."""
 
-    def __init__(self, flight_provider: Any, ground_provider: Any, airport_db: Optional[AirportDB] = None,
+    def __init__(self, flight_provider: FlightProvider, ground_provider: GroundProvider,
+                 airport_db: Optional[AirportDB] = None,
                  search_log: Any = None, costs: Any = None,
                  origin_radius_km: float = 300, dest_radius_km: float = 350,
                  max_parallel_searches: Optional[int] = None,

@@ -1,4 +1,5 @@
 import dataclasses
+import functools
 import logging
 import os
 import threading
@@ -6,22 +7,18 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, List, Optional, Dict, Tuple
+from typing import TYPE_CHECKING, Any, Callable, List, Optional, Dict, Sequence, Tuple
 from datetime import datetime, timedelta
 from travel_engine import fx
 from travel_engine import ground_cache as ground_cache_module
 from travel_engine.airports import Airport, AirportDB, haversine_km
 from travel_engine.geo_clusters import GeoClusterRegistry
 
+from travel_engine.providers.base import FareHintSource, GroundSource, RouteScheduleSource
 from travel_engine.providers.obilet_fares import price_for_operator
 
 if TYPE_CHECKING:
-    from travel_engine.providers.flixbus_provider import FlixBusProvider
-    from travel_engine.providers.google_maps_transit_provider import GoogleMapsTransitProvider
     from travel_engine.providers.live_rail_provider import LiveRailProvider
-    from travel_engine.providers.obilet_fares import ObiletFromPrices
-    from travel_engine.providers.trenitalia_provider import TrenitaliaProvider
-    from travel_engine.providers.transitous_provider import TransitousProvider
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +52,49 @@ DAY_LAST_DEPARTURE_MINS = 23 * 60  # a page that reaches this departure is the l
 LIVE_WORKERS = 4                   # live sources asked at once for one pair (RegioJet, FlixBus, Trenitalia, Transitous)
 MEMO_MAX_ENTRIES = 512             # in-memory answers per provider (the persistent cache is larger)
 REGIOJET_SOURCE = "regiojet"       # cache key of the RegioJet whole-day answer (its segments are "live")
+
+
+@dataclass(frozen=True)
+class _LiveSlot:
+    """How find_ground asks one live ``GroundSource`` for a whole day (see RailBusProvider._call_source).
+
+    ``attr`` is the RailBusProvider attribute holding the source (None for an extra ``ground_sources`` entry).
+    ``tag`` is the ``source`` set on its segments, ``cache_key`` its key in the whole-day caches, ``health_key``
+    its key in ``sources_health``, ``label`` the name in log lines.
+    """
+
+    attr: Optional[str]
+    tag: str
+    cache_key: str
+    health_key: str
+    label: str
+    paged: bool = False              # one page of departures per call (from an earliest time on)
+    max_results: Optional[int] = None  # passed as ``max_results`` when set
+    pass_coords: bool = False        # passes ``from_coord``/``to_coord``
+    coord_resolves: bool = False     # a given coordinate needs no ``can_resolve`` name lookup
+
+
+# The priced live sources of find_ground, in priority order. The keyword arguments each one gets are the
+# ones it always got (the whole-day cache entries and the recorded answers depend on them).
+_LIVE_SLOTS: Tuple[_LiveSlot, ...] = (
+    _LiveSlot("live_provider", "live", REGIOJET_SOURCE, "regiojet", "Live"),
+    _LiveSlot("bus_provider", "flixbus", "flixbus", "flixbus", "FlixBus", max_results=DAY_MAX_RESULTS),
+    _LiveSlot("trenitalia_provider", "trenitalia", "trenitalia", "trenitalia", "Trenitalia",
+              paged=True, max_results=TRENITALIA_PAGE_SIZE),
+    _LiveSlot("timetable_provider", "transitous", "transitous", "transitous", "Transitous",
+              paged=True, max_results=DAY_MAX_RESULTS, pass_coords=True, coord_resolves=True),
+)
+# Names an extra ground source may not take: they are segment sources, cache keys or health keys already.
+_RESERVED_SOURCE_NAMES = frozenset(
+    {slot.tag for slot in _LIVE_SLOTS} | {slot.cache_key for slot in _LIVE_SLOTS}
+    | {"google_maps", "table", "estimate", "obilet", "obilet_page"}
+)
+
+
+def _extra_slot(source: GroundSource) -> _LiveSlot:
+    """The slot of an extra ``ground_sources`` entry: one whole-day call with coordinates, named by ``source.name``."""
+    name = source.name
+    return _LiveSlot(None, name, name, name, name, max_results=DAY_MAX_RESULTS, pass_coords=True)
 
 
 def _clock_minutes(hhmm: str) -> int:
@@ -225,22 +265,31 @@ class ScheduledSegment:
         }
 
 class RailBusProvider:
-    """Provides schedule timetable and pricing for European high-speed rail and intercity bus routes."""
+    """Provides schedule timetable and pricing for European high-speed rail and intercity bus routes.
+
+    The merged ground layer of the route engine: a ``GroundProvider`` (travel_engine/providers/base.py).
+    Its live sources are ``GroundSource`` objects: ``live_provider`` (RegioJet), ``bus_provider`` (FlixBus),
+    ``trenitalia_provider``, ``timetable_provider`` (Transitous) and any ``ground_sources`` given, asked in
+    that order (see ``_LIVE_SLOTS``); ``timetable_maps_provider`` (Google Maps) is the fallback source.
+    ``bus_from_price_provider`` is a ``FareHintSource`` and ``obilet_schedule_provider`` a ``RouteScheduleSource``.
+    ``live_provider`` must also have RegioJet's ``supports``/``get_schedules`` for ``get_schedules``.
+    """
 
     def __init__(
         self,
         geo_registry: Optional[GeoClusterRegistry] = None,
         live_provider: Optional["LiveRailProvider"] = None,
         airport_db: Optional[AirportDB] = None,
-        bus_provider: Optional["FlixBusProvider"] = None,
-        timetable_provider: Optional["TransitousProvider"] = None,
-        timetable_maps_provider: Optional["GoogleMapsTransitProvider"] = None,
-        bus_from_price_provider: Optional["ObiletFromPrices"] = None,
-        trenitalia_provider: Optional["TrenitaliaProvider"] = None,
-        obilet_schedule_provider: Optional[Any] = None,
+        bus_provider: Optional[GroundSource] = None,
+        timetable_provider: Optional[GroundSource] = None,
+        timetable_maps_provider: Optional[GroundSource] = None,
+        bus_from_price_provider: Optional[FareHintSource] = None,
+        trenitalia_provider: Optional[GroundSource] = None,
+        obilet_schedule_provider: Optional[RouteScheduleSource] = None,
         maps_budget_limit: Optional[int] = None,
         ground_cache: Optional["ground_cache_module.GroundCache"] = None,
         clock: Callable[[], float] = time.time,
+        ground_sources: Sequence[GroundSource] = (),
     ):
         self.registry = geo_registry or GeoClusterRegistry()
         # Persistent whole-day answers (travel_engine/ground_cache.py). None: the default cache from the
@@ -270,6 +319,12 @@ class RailBusProvider:
         self.trenitalia_provider = trenitalia_provider
         # Optional obilet route schedule source for TR <-> GR/BG bus routes (T16).
         self.obilet_schedule_provider = obilet_schedule_provider
+        # More live GroundSource objects, asked after Transitous; their segments carry their own ``name``.
+        self.ground_sources: List[GroundSource] = list(ground_sources)
+        names = [source.name for source in self.ground_sources]
+        clashing = sorted({n for n in names if n in _RESERVED_SOURCE_NAMES or names.count(n) > 1})
+        if clashing:
+            raise ValueError(f"ground source names must be new and unique: {clashing}")
         # Google Maps page loads per search (MapsBudget); 0 turns the Maps fallback off.
         self.maps_budget_limit = (
             maps_budget_from_env() if maps_budget_limit is None else max(0, int(maps_budget_limit))
@@ -431,8 +486,8 @@ class RailBusProvider:
         to_coord: Optional[Tuple[float, float]] = None,
         max_results: int = 6,
         max_road_km: float = 700.0,
-        timetable_maps_provider: Optional["GoogleMapsTransitProvider"] = None,
-        bus_from_price_provider: Optional["ObiletFromPrices"] = None,
+        timetable_maps_provider: Optional[GroundSource] = None,
+        bus_from_price_provider: Optional[FareHintSource] = None,
         allow_estimate: bool = True,
         maps_budget: Optional[MapsBudget] = None,
     ) -> List[ScheduledSegment]:
@@ -513,7 +568,7 @@ class RailBusProvider:
         from_coord: Optional[Tuple[float, float]] = None,
         to_coord: Optional[Tuple[float, float]] = None,
         max_results: int = 6,
-        bus_from_price_provider: Optional["ObiletFromPrices"] = None,
+        bus_from_price_provider: Optional[FareHintSource] = None,
     ) -> List[ScheduledSegment]:
         """The live part of ``find_ground`` only: RegioJet, FlixBus, Trenitalia and Transitous, merged.
 
@@ -684,15 +739,8 @@ class RailBusProvider:
         gave no answer (it cannot resolve a place, or it failed). Each source is asked once per
         (origin, destination, date) while its answer is fresh (see ``_day_answer``).
         """
-        plan = []
-        if self.live_provider is not None:
-            plan.append((REGIOJET_SOURCE, self._call_regiojet))
-        if self.bus_provider is not None:
-            plan.append(("flixbus", self._call_flixbus))
-        if self.trenitalia_provider is not None:
-            plan.append(("trenitalia", self._call_trenitalia))
-        if self.timetable_provider is not None:
-            plan.append(("transitous", self._call_transitous))
+        plan = [(slot.cache_key, functools.partial(self._call_source, slot, source))
+                for slot, source in self._live_sources()]
         if self.obilet_schedule_provider is not None and self._is_tr_gr_or_bg_pair(origin, dest, from_coord, to_coord):
             plan.append(("obilet_page", self._call_obilet_schedule))
 
@@ -771,66 +819,47 @@ class RailBusProvider:
                 self._store(key, segments)
             return [dataclasses.replace(seg) for seg in segments]
 
-    def _call_regiojet(self, origin, dest, date_str, from_coord, to_coord):
-        """(segments or None, cacheable) of RegioJet for the whole day (the coordinates are not used)."""
-        live = self.live_provider
-        try:
-            if not (live.can_resolve(origin) and live.can_resolve(dest)):
-                return None, False
-            found = live.search(origin, dest, date_str, None)
-        except Exception:  # a live problem must never break the route engine
-            logger.exception("Live ground search failed for %s -> %s", origin, dest)
-            return None, False
-        if found is None:
-            return None, False
-        return _tagged(found, "live"), True
+    def _live_sources(self) -> List[Tuple[_LiveSlot, GroundSource]]:
+        """The configured live sources with their slots, in priority order (read now: attributes may be replaced)."""
+        found = []
+        for slot in _LIVE_SLOTS:
+            source = getattr(self, slot.attr)
+            if source is not None:
+                found.append((slot, source))
+        found.extend((_extra_slot(source), source) for source in self.ground_sources)
+        return found
 
-    def _call_flixbus(self, origin, dest, date_str, from_coord, to_coord):
-        bus = self.bus_provider
-        try:
-            if not (bus.can_resolve(origin) and bus.can_resolve(dest)):
-                return None, False
-            found = bus.search(origin, dest, date_str, None, max_results=DAY_MAX_RESULTS)
-        except Exception:  # a bus problem must never break the route engine
-            logger.exception("FlixBus ground search failed for %s -> %s", origin, dest)
-            return None, False
-        if found is None:
-            return None, False
-        return _tagged(found, "flixbus"), True
+    def _call_source(self, slot: "_LiveSlot", source: GroundSource, origin, dest, date_str, from_coord, to_coord):
+        """(segments or None, cacheable) of one live ``GroundSource`` for the whole day, tagged ``slot.tag``.
 
-    def _call_trenitalia(self, origin, dest, date_str, from_coord, to_coord):
-        trenitalia = self.trenitalia_provider
+        The source is skipped (None) when it cannot resolve a place; with ``slot.coord_resolves`` a given
+        coordinate needs no name lookup. A single-call source is asked once with no earliest time; a paged one
+        page by page (``_paged_day``), and an incomplete paged day is not cacheable.
+        """
         try:
-            if not (trenitalia.can_resolve(origin) and trenitalia.can_resolve(dest)):
-                return None, False
-            paged = _paged_day(lambda earliest: trenitalia.search(
-                origin, dest, date_str, earliest, max_results=TRENITALIA_PAGE_SIZE))
-        except Exception:  # a Trenitalia problem must never break the route engine
-            logger.exception("Trenitalia ground search failed for %s -> %s", origin, dest)
+            for place, coord in ((origin, from_coord), (dest, to_coord)):
+                if slot.coord_resolves and coord is not None:
+                    continue
+                if not source.can_resolve(place):
+                    return None, False
+            kwargs: Dict[str, Any] = {}
+            if slot.pass_coords:
+                kwargs["from_coord"] = from_coord
+                kwargs["to_coord"] = to_coord
+            if slot.max_results is not None:
+                kwargs["max_results"] = slot.max_results
+            if slot.paged:
+                paged = _paged_day(lambda earliest: source.search(origin, dest, date_str, earliest, **kwargs))
+            else:
+                found = source.search(origin, dest, date_str, None, **kwargs)
+                paged = None if found is None else (found, True)
+        except Exception:  # a source problem must never break the route engine
+            logger.exception("%s ground search failed for %s -> %s", slot.label, origin, dest)
             return None, False
         if paged is None:
             return None, False
         segments, complete = paged
-        return _tagged(segments, "trenitalia"), complete
-
-    def _call_transitous(self, origin, dest, date_str, from_coord, to_coord):
-        timetable = self.timetable_provider
-        try:
-            # A given coordinate needs no name lookup; a place without one must resolve by name.
-            if from_coord is None and not timetable.can_resolve(origin):
-                return None, False
-            if to_coord is None and not timetable.can_resolve(dest):
-                return None, False
-            paged = _paged_day(lambda earliest: timetable.search(
-                origin, dest, date_str, earliest, from_coord=from_coord, to_coord=to_coord,
-                max_results=DAY_MAX_RESULTS))
-        except Exception:  # a timetable problem must never break the route engine
-            logger.exception("Transitous ground search failed for %s -> %s", origin, dest)
-            return None, False
-        if paged is None:
-            return None, False
-        segments, complete = paged
-        return _tagged(segments, "transitous"), complete
+        return _tagged(segments, slot.tag), complete
 
     def _call_obilet_schedule(self, origin, dest, date_str, from_coord, to_coord):
         provider = self.obilet_schedule_provider
@@ -956,7 +985,7 @@ class RailBusProvider:
         date_str: str,
         earliest_dep_time: Optional[str],
         max_results: int,
-        maps: Optional["GoogleMapsTransitProvider"],
+        maps: Optional[GroundSource],
         budget: MapsBudget,
     ) -> List[ScheduledSegment]:
         """Google Maps options from ``earliest_dep_time`` on (a fallback, see find_ground).
@@ -999,7 +1028,7 @@ class RailBusProvider:
         segments: List[ScheduledSegment],
         origin: str,
         dest: str,
-        obilet: Optional["ObiletFromPrices"],
+        obilet: Optional[FareHintSource],
     ) -> None:
         """Set ``price_from_try`` on bus segments without a fare, from obilet's operator table (in place)."""
         unpriced = [seg for seg in segments if seg.mode == "bus" and seg.price_try is None]
@@ -1091,17 +1120,17 @@ class RailBusProvider:
         """Health of the ground sources used by find_ground: ``regiojet``, ``flixbus``, ``trenitalia``,
         ``transitous``, ``google_maps`` and ``obilet`` (fare hints).
 
+        An extra ``ground_sources`` entry adds its ``name``.
+
         Each value is the provider's own ``health_status()`` when it has one, ``{"available": True}``
         when it does not, and ``{"available": False}`` when the source is not configured.
         """
-        return {
-            "regiojet": self._source_health(self.live_provider),
-            "flixbus": self._source_health(self.bus_provider),
-            "trenitalia": self._source_health(self.trenitalia_provider),
-            "transitous": self._source_health(self.timetable_provider),
-            "google_maps": self._source_health(self.timetable_maps_provider),
-            "obilet": self._source_health(self.bus_from_price_provider),
-        }
+        health = {slot.health_key: self._source_health(getattr(self, slot.attr)) for slot in _LIVE_SLOTS}
+        health["google_maps"] = self._source_health(self.timetable_maps_provider)
+        health["obilet"] = self._source_health(self.bus_from_price_provider)
+        for source in self.ground_sources:
+            health[source.name] = self._source_health(source)
+        return health
 
     @staticmethod
     def _source_health(provider) -> dict:
