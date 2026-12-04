@@ -22,6 +22,7 @@ from travel_engine.price_history import PriceHistoryManager
 from travel_engine.storage import (
     DB_ENV_VAR, NO_MIGRATE_ENV_VAR, Store, get_store, resolve_db_path, retry_on_busy,
 )
+from travel_engine import tracker as tracker_module
 from travel_engine.tracker import PriceTracker
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -641,6 +642,101 @@ class TestAlertsStore(StorageTestBase):
             n = AlertNotifier(config_file=self.config_json)
 
         self.assertEqual(n.db_path, self.db)
+
+
+class TestRoundTripSideAlertReset(StorageTestBase):
+    """One-time reset of last_trip_alert["side"] for round-trip trip watches (meta migrated:<name>)."""
+
+    RT_QUERY = {"depart_dates": ["2026-10-27"], "return_dates": ["2026-11-02"], "include_side_routes": True}
+    META_KEY = "migrated:" + tracker_module.ROUNDTRIP_SIDE_RESET_MIGRATION
+
+    def watch_row(self, wid, trip_query=None, last_trip_alert=None, **extra):
+        item = dict(id=wid, origin="ATH", destination="PRG", target_budget_try=7000.0,
+                    departure_date="2026-10-27", trip_query=trip_query, last_trip_alert=last_trip_alert,
+                    history=[])
+        item.update(extra)
+        return item
+
+    def seed(self, *items):
+        """Write watch rows straight into the database, as an older version would have left them."""
+        store = get_store(self.db)
+        with store.transaction() as conn:
+            conn.executemany("INSERT OR REPLACE INTO watches (id, data, updated_at) VALUES (?, ?, ?)",
+                             [(i["id"], json.dumps(i), "2026-01-01T00:00:00+00:00") for i in items])
+
+    def stored(self, wid):
+        return json.loads(self.db_rows("SELECT data FROM watches WHERE id = ?", (wid,))[0][0])
+
+    def test_clears_only_the_side_record_of_round_trip_trip_watches_once(self):
+        one_way_query = {"depart_dates": ["2026-10-27"], "include_side_routes": True}
+        self.seed(
+            self.watch_row("rt_both", self.RT_QUERY, {"direct": 9000.0, "side": 4500.0}),
+            self.watch_row("rt_side", self.RT_QUERY, {"side": 4500.0}),
+            self.watch_row("rt_direct", self.RT_QUERY, {"direct": 9000.0}),
+            self.watch_row("ow_side", one_way_query, {"direct": 9000.0, "side": 4500.0}),
+            self.watch_row("classic", None, None, trip_type="roundtrip", return_date="2026-11-02",
+                           last_mm_alert_price=4500.0, last_alert_price=8000.0),
+            self.watch_row("rt_empty_return", dict(self.RT_QUERY, return_dates=[]), {"side": 4500.0}),
+        )
+        tracker = PriceTracker(storage_path=self.watches_json)
+
+        self.assertEqual(tracker.get_watch("rt_both").last_trip_alert, {"direct": 9000.0})
+        self.assertIsNone(tracker.get_watch("rt_side").last_trip_alert)
+        self.assertEqual(tracker.get_watch("rt_direct").last_trip_alert, {"direct": 9000.0})
+        self.assertEqual(tracker.get_watch("ow_side").last_trip_alert, {"direct": 9000.0, "side": 4500.0})
+        self.assertEqual(tracker.get_watch("classic").last_mm_alert_price, 4500.0)
+        self.assertEqual(tracker.get_watch("classic").last_alert_price, 8000.0)
+        self.assertEqual(tracker.get_watch("rt_empty_return").last_trip_alert, {"side": 4500.0})
+        self.assertEqual(self.stored("rt_both")["last_trip_alert"], {"direct": 9000.0})
+        self.assertIsNone(self.stored("rt_side")["last_trip_alert"])
+        self.assertTrue(get_store(self.db).get_meta(self.META_KEY).startswith("cleared 2 "))
+
+        # Recorded in meta: a side record written later (by the new code) is kept.
+        self.seed(self.watch_row("rt_later", self.RT_QUERY, {"side": 5500.0}))
+        self.assertEqual(tracker_module.reset_roundtrip_side_alerts(get_store(self.db)), 0)
+        self.assertEqual(PriceTracker(storage_path=self.watches_json).get_watch("rt_later").last_trip_alert,
+                         {"side": 5500.0})
+        self.assertEqual(self.stored("rt_later")["last_trip_alert"], {"side": 5500.0})
+
+    def test_new_database_records_the_migration_without_changes(self):
+        PriceTracker(storage_path=self.watches_json)
+        self.assertEqual(get_store(self.db).get_meta(self.META_KEY)[:10], "cleared 0 ")
+
+    def test_old_direct_plus_direct_record_no_longer_suppresses_the_side_alert(self):
+        from travel_engine.daemon_tracker import DaemonTracker
+
+        def option(kind, price, dep, arr):
+            return {"kind": kind, "depart_at": dep, "arrive_at": arr, "true_total_try": price,
+                    "duration_mins": 120, "legs": [], "unknown_price_legs": 0}
+
+        side_out = option("side_route", 3000.0, "2026-10-27T06:00", "2026-10-27T12:00")
+        back = option("direct", 2500.0, "2026-11-02T06:00", "2026-11-02T08:00")
+        plan = {"options": [side_out], "warnings": [],
+                "roundtrip": {"return": {}, "combos": [], "cheapest_side_combo": {
+                    "outbound": side_out, "return": back, "total_try": 5500.0, "stay_hours": 100.0}}}
+
+        class Planner:
+            def plan_trip(self, **kwargs):
+                return dict(plan)
+
+        class Notifier:
+            def __init__(self):
+                self.mm_alerts = []
+
+            def send_multimodal_alert(self, **kwargs):
+                self.mm_alerts.append(kwargs)
+                return kwargs
+
+        # The old code wrote the direct + direct total (4500) as the side record.
+        self.seed(self.watch_row("rt", self.RT_QUERY, {"side": 4500.0}))
+        tracker = PriceTracker(storage_path=self.watches_json)
+        notifier = Notifier()
+        daemon = DaemonTracker(tracker=tracker, notifier=notifier, provider=object(), trip_planner=Planner())
+        res = daemon.scan_watch(tracker.get_watch("rt"))
+
+        self.assertTrue(res["triggered"])
+        self.assertEqual([a["multimodal_price"] for a in notifier.mm_alerts], [5500.0])
+        self.assertEqual(tracker.get_watch("rt").last_trip_alert, {"side": 5500.0})
 
 
 if __name__ == "__main__":

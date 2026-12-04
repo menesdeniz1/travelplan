@@ -17,6 +17,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Dict, Any, List, Optional, Callable
 
 from .models import TripWatch
+from .roundtrip import option_price
 from .tracker import PriceTracker
 from .notifier import AlertNotifier
 from .providers.google_flights_provider import GoogleFlightsProvider
@@ -85,29 +86,8 @@ def _extras_note(option: Any) -> str:
     return f"Ek masraflar dahil değil (fiyat yok): {', '.join(labels)}"
 
 
-def _option_price(option: Any) -> float | None:
-    """True total price of a planner option, or None when it has none.
-
-    Every ticket price must be known: an option with unknown ticket legs (unknown_price_legs > 0)
-    has no usable total and yields None. Unknown extras (transfers, baggage, hotel) do not prevent
-    a reading; they are noted in the alert instead. When unknown_price_legs is absent (legacy planner
-    output), price_complete False yields None.
-    """
-    if not isinstance(option, dict):
-        return None
-    if "unknown_price_legs" in option:
-        try:
-            if int(option.get("unknown_price_legs") or 0) > 0:
-                return None
-        except (TypeError, ValueError):
-            return None
-    elif option.get("price_complete") is False:
-        return None
-    try:
-        value = option.get("true_total_try")
-        return float(value) if value is not None else None
-    except (TypeError, ValueError):
-        return None
+# "Ticket prices known" for watch budgets; shared with roundtrip.cheapest_side_combo.
+_option_price = option_price
 
 
 def _minutes(value: Any) -> int:
@@ -130,6 +110,9 @@ def _cheapest_roundtrip_option(
 
     Built from plan["roundtrip"]["combos"] (see TripPlanner.plan_trip). Its true_total_try is the
     combination total; legs are the outbound legs followed by the return legs. None without combos.
+    With both flags set and plan["roundtrip"] carrying "cheapest_side_combo" (chosen by the planner
+    among all pairs, before the combos' top_n cut), that combination is the only candidate; plans
+    without the key (older or hand-made ones) fall back to filtering the combos.
 
     The defaults count every combination (the trip watch's reported roundtrip_price). The classic
     watch's multimodal check and the trip watch's side budget set both flags:
@@ -143,7 +126,11 @@ def _cheapest_roundtrip_option(
 
     roundtrip = plan.get("roundtrip") if isinstance(plan.get("roundtrip"), dict) else {}
     best: tuple[float, Dict[str, Any]] | None = None
-    for combo in roundtrip.get("combos") or []:
+    if require_side_route and priced_sides_only and "cheapest_side_combo" in roundtrip:
+        candidates = [roundtrip.get("cheapest_side_combo")]
+    else:
+        candidates = roundtrip.get("combos") or []
+    for combo in candidates:
         if not isinstance(combo, dict):
             continue
         try:
