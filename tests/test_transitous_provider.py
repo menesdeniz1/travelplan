@@ -557,6 +557,12 @@ class BusAnchorTests(_ProviderCase):
         self.assertEqual(self.provider.search("Aville", "Bville", _DAY), [])
         self.assertEqual(len(self._plan_requests()), 2)
 
+    def test_a_failed_geocode_during_the_retry_leaves_the_empty_result(self):
+        self.plans = [[]]
+        self.provider.search("Aville", "Bville", _DAY, to_coord=self.B_RAIL)  # caches Aville's anchor
+        with mock.patch.object(self.provider, "_geocode_hits", side_effect=tp._Failure(500, "down")):
+            self.assertEqual(self.provider.search("Aville", "Bville", _DAY, to_coord=self.B_RAIL), [])
+
     def test_pick_bus_anchor_rules(self):
         primary = tp._Place(40.0, 30.0, None)
         reference = (40.0, 30.0)
@@ -573,6 +579,7 @@ class BusAnchorTests(_ProviderCase):
         self.assertIsNone(pick([hit("Otogar", 40.05, kind="PLACE")]))
         self.assertIsNone(pick([hit("Meydan", 40.05, modes=())]))  # neither a bus mode nor a terminal name
         self.assertEqual(pick([hit("Şehirlerarası Otogarı", 40.05, modes=())]).name, "Şehirlerarası Otogarı")
+        self.assertIsNone(pick([hit("Feribot Terminali", 40.05, modes=("FERRY",))]))  # named, but not a bus stop
         both = [hit("Mahalle durağı", 40.02), hit("Aville bus station", 40.06)]
         self.assertEqual(pick(both).name, "Aville bus station")  # a named terminal beats a nearer bus stop
 
@@ -618,6 +625,15 @@ class SpellingAnchorTests(_ProviderCase):
         self.provider._resolve_place("Sofya", None)
         self.provider._resolve_place("Sofya", None)
         self.assertEqual(self._geocoded(), ["Sofya", "Sofia"])
+
+    def test_an_anchor_file_of_an_older_version_is_ignored(self):
+        entry = {"sofya": {"at": time.time(), "lat": None, "lon": None, "tz": None}}
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "anchors.json")
+            for version, expected in ((1, []), (tp.ANCHOR_FILE_VERSION, ["sofya"])):
+                with open(path, "w", encoding="utf-8") as handle:
+                    json.dump({"version": version, "anchors": entry}, handle)
+                self.assertEqual(list(tp._read_anchor_file(path)), expected, version)
 
     def test_no_spelling_with_a_station_falls_back_to_the_city_centre(self):
         self.known = {}

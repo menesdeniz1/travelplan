@@ -32,7 +32,9 @@ the railway station. İzmir's anchor is Basmane station, the coach terminal is 7
 request returns no itinerary, the search is repeated once between the coach-terminal anchors
 (``_pick_bus_anchor``: a bus/coach STOP at least ``BUS_ANCHOR_MIN_SEPARATION_KM`` from the first anchor);
 a side without one keeps its first anchor. Places given as coordinates are never moved. This costs at
-most one more plan request, and only for searches that would otherwise be empty.
+most one more plan request, and only for searches that would otherwise be empty; the first such search
+of a city may also geocode each of its spellings once (cached ``GEOCODE_TTL_SECONDS``), also for a
+``HUB_STATIONS`` city, which is not geocoded otherwise.
 
 The provider does nothing until the environment variable ``TRAVELPLAN_TRANSITOUS=1`` is set
 (``is_enabled``). While disabled, ``can_resolve`` is False and ``search`` returns None without any
@@ -122,7 +124,9 @@ HUB_STATIONS: Dict[str, Tuple[float, float, str]] = {
 # result) within this distance of the city centre. Anchors are kept for 30 days.
 ANCHOR_RADIUS_KM = 15.0
 ANCHOR_TTL_SECONDS = 30 * 24 * 3600
-ANCHOR_FILE_VERSION = 1
+# 2: anchors are looked up under every known spelling of a city; a version 1 "no anchor" entry would
+# keep that from happening for 30 days, so older files are ignored.
+ANCHOR_FILE_VERSION = 2
 # Optional on-disk anchor cache (small JSON). It lives in the OS temp directory, never in the repo.
 DEFAULT_ANCHOR_CACHE_PATH = os.path.join(tempfile.gettempdir(), "travelplan_transitous_anchors.json")
 # Station words in the names of major stations (English, German, Italian, French, Spanish, Hungarian, Dutch).
@@ -345,7 +349,8 @@ def _pick_anchor(hits: List[_Hit], reference: Tuple[float, float]) -> Optional[_
 
 
 def _pick_bus_anchor(hits: List[_Hit], reference: Tuple[float, float], primary: _Place) -> Optional[_Hit]:
-    """The coach terminal to retry from: a STOP that is a bus stop by its modes or its name, has no rail
+    """The coach terminal to retry from: a STOP that is a bus stop by its modes, or by its name when no
+    modes are given (an "Airport Terminal 1" or a ferry terminal has modes, and they are not bus), has no rail
     mode, lies within ``ANCHOR_RADIUS_KM`` of the reference point and at least
     ``BUS_ANCHOR_MIN_SEPARATION_KM`` from the first anchor. Named terminals rank first, then the nearest."""
     best: Optional[_Hit] = None
@@ -353,8 +358,9 @@ def _pick_bus_anchor(hits: List[_Hit], reference: Tuple[float, float], primary: 
     for hit in hits:
         if hit.kind != "STOP" or any(mode in RAIL_MODES for mode in hit.modes):
             continue
+        is_bus = any(mode in BUS_MODES for mode in hit.modes)
         named = _BUS_STATION_NAME.search(hit.name or "") is not None
-        if not named and not any(mode in BUS_MODES for mode in hit.modes):
+        if not is_bus and (hit.modes or not named):
             continue
         distance = haversine_km(reference[0], reference[1], hit.lat, hit.lon)
         if distance > ANCHOR_RADIUS_KM:
@@ -396,7 +402,9 @@ def _read_anchor_file(path: str) -> Dict[str, Tuple[float, Optional[float], Opti
             data = json.load(f)
     except (OSError, ValueError, TypeError, RecursionError):
         return {}
-    raw = data.get("anchors") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get("version") != ANCHOR_FILE_VERSION:
+        return {}  # written by another version of the anchor rules
+    raw = data.get("anchors")
     if not isinstance(raw, dict):
         return {}
     out: Dict[str, Tuple[float, Optional[float], Optional[float], Optional[str]]] = {}
@@ -746,8 +754,9 @@ class TransitousProvider:
             return []
 
     def _bus_anchor(self, name: str, primary: _Place) -> Optional[_Place]:
-        """The coach terminal of a place, away from its first anchor, or None. Geocode results are cached
-        (``GEOCODE_TTL_SECONDS``), so this asks the server at most once per place in that time."""
+        """The coach terminal of a place, away from its first anchor, or None. Each known spelling of the
+        place is geocoded until one gives a terminal; geocode results are cached (``GEOCODE_TTL_SECONDS``),
+        so the server is asked at most once per spelling in that time."""
         centre = self._airports().city_center(name)
         for variant in _name_variants(name):
             hits = self._geocode_hits(variant)
