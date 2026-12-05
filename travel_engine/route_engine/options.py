@@ -110,6 +110,20 @@ def _finish_trace(run: "_Run") -> Dict[str, Any]:
     for name in ("dfs_steps", "complete_chains", "options_built", "best_score_recomputes",
                  "ground_queries", "ground_query_cache_hits"):
         trace.counters.setdefault(name, 0)
+    if run.defer:
+        # Deferred queue (O-9): searches put off = those that still ran in the last pass + those the calendar
+        # pruned there (the best score had dropped by then) + those the budget left out; per reason:
+        # deferred_no_ground / deferred_first_leg / deferred_bound. defer_ground_lookups: ground queries of the
+        # chain search asked early; defer_ground_unused: those it never asked itself (0: no extra provider call).
+        later = sum(1 for key in run.deferred_keys if key in run.flight_cache)
+        pruned = sum(1 for key in run.deferred_keys if key not in run.flight_cache and key in run.pruned)
+        trace.set("deferred_searches", len(run.deferred_keys))
+        trace.set("deferred_searched_later", later)
+        trace.set("deferred_pruned", pruned)
+        trace.set("deferred_unsearched", len(run.deferred_keys) - later - pruned)
+        trace.set("defer_ground_unused", len(run._link_cache))
+        for name in ("deferred_no_ground", "deferred_first_leg", "deferred_bound", "defer_ground_lookups"):
+            trace.counters.setdefault(name, 0)
     return trace.to_dict()
 
 

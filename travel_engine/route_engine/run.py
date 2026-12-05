@@ -98,6 +98,19 @@ class _Run(_CandidatesMixin, _PlanningMixin, _ChainsMixin):
     _calendar_generation: int = 0
     _calendar_lock: Any = field(default_factory=threading.Lock, repr=False, compare=False)
     _obs_min_price_memo: Dict[Tuple[str, str, str], Optional[float]] = field(default_factory=dict)
+    # Deferred queue (O-9; candidates.defer_reason, planning.run_plan). Off: none of the fields below is used.
+    defer: bool = False
+    # Searches put off to the end of the plan, in the order they were deferred: (category, from, to, date)
+    deferred: List[Tuple[str, Any, Any, str]] = field(default_factory=list)
+    deferred_keys: Set[Tuple[str, str, str]] = field(default_factory=set)
+    # Ground answers of the chain search's first step asked early to decide a deferral, kept out of ground_cache
+    # (the ranking pools read it) until the chain search asks for the same key: key -> (segments, segments
+    # dropped by real_data_only). Empty again once the search is over (trace counter defer_ground_unused).
+    _link_cache: Dict[Tuple, Tuple[List[Any], int]] = field(default_factory=dict)
+    # Planned searches by arrival airport code (the first legs of a connection), and the place index of every
+    # airport reached by ground from the origin
+    _feeders: Dict[str, List[Tuple[Any, Any, str]]] = field(default_factory=dict)
+    _origin_cands: Dict[str, int] = field(default_factory=dict)
     # arrive_by / depart_after as aware UTC instants (set by bind_times): arrive_by is wall-clock time at the
     # destination, depart_after at the origin. arrive_by / depart_after above stay naive local times.
     arrive_by_utc: Optional[datetime] = None
