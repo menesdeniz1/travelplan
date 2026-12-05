@@ -237,14 +237,20 @@ class _ChainsMixin:
         """(node, transfer_to_place_index or None, new_wp, done, covers) for a flight landing."""
         out = []
         if not self.via:
+            # A separate-ticket connection at this airport: a hub, or a destination-side candidate city with no
+            # stay (direct_connection skips its airport -> city -> airport round trip, so without this node the
+            # chain could not fly on from the airport it landed at; next_day_queue searches those flights).
+            reflight = flight.to in self.hubs
             for idx in self.target_by_code.get(flight.to, []):
                 place = self.places[idx]
                 done = idx == 1
                 if place.transfer_city:
                     out.append((("p", idx), idx, 0, done, ()))
+                    if not done and self.stay_at_place(idx) == 0:
+                        reflight = True
                 else:
                     out.append((("a", flight.to), None, 0, done, ()))
-            if flight.to in self.hubs:
+            if reflight:
                 out.append((("a", flight.to), None, 0, False, ()))
             return out
         covers: List[str] = []
