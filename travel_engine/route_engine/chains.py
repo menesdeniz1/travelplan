@@ -237,14 +237,20 @@ class _ChainsMixin:
         """(node, transfer_to_place_index or None, new_wp, done, covers) for a flight landing."""
         out = []
         if not self.via:
+            # A separate-ticket connection at this airport: a hub, or a destination-side candidate city with no
+            # stay (direct_connection skips its airport -> city -> airport round trip, so without this node the
+            # chain could not fly on from the airport it landed at; next_day_queue searches those flights).
+            reflight = flight.to in self.hubs
             for idx in self.target_by_code.get(flight.to, []):
                 place = self.places[idx]
                 done = idx == 1
                 if place.transfer_city:
                     out.append((("p", idx), idx, 0, done, ()))
+                    if not done and self.stay_at_place(idx) == 0:
+                        reflight = True
                 else:
                     out.append((("a", flight.to), None, 0, done, ()))
-            if flight.to in self.hubs:
+            if reflight:
                 out.append((("a", flight.to), None, 0, False, ()))
             return out
         covers: List[str] = []
@@ -278,6 +284,9 @@ class _ChainsMixin:
         arrivals = self.arrivals(flight, state.wp)
         if not arrivals:
             self.reject("not_target", flight)
+            return
+        if self.revisits_after_reflight(legs_before, flight):
+            self.count("reject_reflight_revisit")
             return
         for node, transfer_to, new_wp, done, covers in arrivals:
             flight_leg = _Leg("flight", flight.operator, flight.frm, flight.to, flight.dep, flight.arr,
@@ -317,6 +326,26 @@ class _ChainsMixin:
                 self.reject("arrive_by", flight)
                 continue
             out.append(_State(node, arrived, legs, state.mains + 1, new_wp, done, stays))
+
+    def revisits_after_reflight(self, legs_before: Tuple[_Leg, ...], flight: _Flight) -> bool:
+        """Automatic mode: True when ``flight`` would land at an airport the chain already flew from or to, and
+        the chain flies on from a destination-side candidate's airport (the airport node arrivals adds for a
+        candidate with no stay: flight -> flight at an airport that is not a hub). Such a chain could loop
+        (BTS -> KTW -> BTS). Only those chains are cut: hub, ground and fixed-mode chains are as before."""
+        if self.via or not legs_before:
+            return False
+        flights = [leg for leg in legs_before if leg.kind == "flight"]
+        if not flights:
+            return False
+        visited = {code for leg in flights for code in (leg.frm, leg.to)}
+        if flight.to not in visited:
+            return False
+        chain = list(legs_before) + [None]
+        for prev, nxt in zip(chain, chain[1:]):
+            nxt_frm = flight.frm if nxt is None else (nxt.frm if nxt.kind == "flight" else None)
+            if prev.kind == "flight" and nxt_frm == prev.to and prev.to not in self.hubs:
+                return True
+        return False
 
     def direct_connection(self, state: _State, idx: int, code: str) -> bool:
         """True when a chain that just landed at airport ``code`` and is now in the city of waypoint ``idx``

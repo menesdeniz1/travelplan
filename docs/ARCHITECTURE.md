@@ -211,7 +211,7 @@ Adı DFS olarak kalsa da `dfs()` en iyi önce (öncelik kuyruğu, `heapq`) çal�
 Durum: konum (şehir veya havalimanı), zaman, bacaklar. Kurallar:
 - **Şehirden uçuşa:** transfer (şehir → havalimanı) süresi + 120 dk. Zincir başlangıçta ise transfer geriye doğru planlanır (en geç kalkış).
 - **Uçuştan sonra:** havalimanı → şehir transferi, ardından kara bacağı en az transfer + 30 dk sonra kalkar.
-- **Ayrı biletli uçuş → uçuş:** en az 180 dk. Bağlantı havalimanında ertesi gün kalkış yalnızca ikinci uçuş aramasının bulduğu uçuşlarla mümkündür.
+- **Ayrı biletli uçuş → uçuş:** aynı havalimanında en az 180 dk (`SEPARATE_TICKET_GAP_MINS`; durakta minimum kalış varsa en az o kadar), şehre çıkmadan. Otomatik kipte bağlantı havalimanı bir hub ya da kalışı olmayan bir varış tarafı yan adayıdır (`arrivals`, uçuşun indiği havalimanı düğümü). Kalışı olan yan adayda zincir şehre çıkar ve geri döner (transfer + kalış + transfer + 120 dk). Sabit duraklı kipte kalışı olmayan durağın havalimanında aynı kural geçerlidir. Bağlantı havalimanında ertesi gün kalkış yalnızca ikinci uçuş aramasının (`next_day_queue`) ya da sabit kipte kaydırılmış aramaların bulduğu uçuşlarla mümkündür.
 - **Kara → kara** şehirde: en az 30 dk.
 - **Minimum kalış** (`min_stay_mins`): belirtilen durakta bekleme bu değerden kısa olamaz; seçenekte `stopover` alanı taşınır.
 - **Sabit duraklar** (`via_fixed`): her durak sırayla, kendi havalimanı kümesiyle ziyaret edilir. İki durak arasında tek ana bacak olur (`max_stops` 0). Tek bir uçuş bir durağın havalimanında aktarma yapıyorsa tek biletle o durağı geçer.
