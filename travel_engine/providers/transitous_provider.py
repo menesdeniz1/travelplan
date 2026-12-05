@@ -26,6 +26,14 @@ at the city centre, 1.7 km from the station, and returned nothing. When a name g
 known spellings of the city (``airports.city_spellings``) are geocoded in turn until one does. The result
 is cached under the name that was asked, so this costs a few geocode requests per city per 30 days.
 
+Anchor by position: spellings do not help where the data has names in another script. The Greek rail
+feed calls its stops "Λάρισα" and "Αλεξανδρούπολη"; no Latin spelling finds them (own MOTIS, 2026-12-05).
+When no spelling gives an anchor and the city centre is known, the stops inside a box of
+``NEARBY_RADIUS_KM`` around the centre are read from ``/api/v1/map/stops`` and the most important rail
+station is taken, else the most important coach stop (``_pick_nearby_anchor``). One request per city,
+cached like the geocode results; the anchor itself is cached 30 days. The coach-terminal retry below uses
+the same stops when the names give no terminal.
+
 Second anchor (coach terminal): one anchor per city is not enough where the coach terminal is far from
 the railway station. İzmir's anchor is Basmane station, the coach terminal is 7 km away, and Antalya ->
 İzmir returned nothing although the feed has direct coaches (own MOTIS, 2026-12-05). When the first plan
@@ -57,6 +65,7 @@ Nothing here raises. Failures make ``search`` return None and are reported by ``
 
 import json
 import logging
+import math
 import os
 import re
 import tempfile
@@ -135,6 +144,10 @@ _STATION_NAME = re.compile(
     r"|estaci[oó]n|keleti|nyugati|termini)(?![^\W\d_])",
     re.IGNORECASE,
 )
+# Anchor by position (see the module docstring): half the side of the box around the city centre. Small
+# on purpose: the reply lists every stop in the box, and a large city has thousands.
+NEARBY_RADIUS_KM = 8.0
+MAP_STOPS_PATH = "/v1/map/stops"
 # A second anchor for coach terminals (see the module docstring): a bus/coach STOP this far or farther
 # from the first anchor. Nearer ones are within walking distance of it and add nothing.
 BUS_ANCHOR_MIN_SEPARATION_KM = 1.0
@@ -146,7 +159,10 @@ _BUS_STATION_NAME = re.compile(
     re.IGNORECASE,
 )
 # Modes that mark a rail station (used to prefer the station over a bus stop of the same city).
-RAIL_MODES = frozenset({"HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "REGIONAL_RAIL", "RAIL", "SUBURBAN"})
+RAIL_MODES = frozenset({"HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "REGIONAL_RAIL", "REGIONAL_FAST_RAIL",
+                        "RAIL", "SUBURBAN"})
+# A stop with these modes only is a pier or an airport: no rail or bus journey starts there.
+NO_GROUND_MODES = frozenset({"FERRY", "AIRPLANE"})
 
 # Monotonic clock and sleep, module level so tests can replace them.
 _now = time.monotonic
@@ -218,6 +234,7 @@ class _Hit:
     kind: str
     name: str
     modes: Tuple[str, ...]
+    importance: float = 0.0  # map/stops results only; geocode results keep 0
 
 
 @dataclass(frozen=True)
@@ -338,6 +355,8 @@ def _pick_anchor(hits: List[_Hit], reference: Tuple[float, float]) -> Optional[_
     for hit in hits:
         if hit.kind != "STOP" and not _is_station_name(hit.name):
             continue
+        if hit.modes and all(mode in NO_GROUND_MODES for mode in hit.modes):
+            continue  # a ferry pier or an airport
         distance = haversine_km(reference[0], reference[1], hit.lat, hit.lon)
         if distance > ANCHOR_RADIUS_KM:
             continue
@@ -384,6 +403,40 @@ def _name_variants(name: str) -> List[str]:
                 seen.add(_fold(spelling))
                 variants.append(spelling)
     return variants
+
+
+def _is_coach_stop(hit: _Hit) -> bool:
+    """A long-distance bus stop: COACH mode, or a bus stop whose name says terminal. Plain city bus stops
+    are not; a box around a city centre is full of them."""
+    if "COACH" in hit.modes:
+        return True
+    return any(mode in BUS_MODES for mode in hit.modes) and _BUS_STATION_NAME.search(hit.name or "") is not None
+
+
+def _pick_nearby_anchor(hits: List[_Hit], reference: Tuple[float, float]) -> Optional[_Hit]:
+    """The anchor among the stops around a city centre: the most important rail station within
+    ``NEARBY_RADIUS_KM``, else the most important coach stop; the nearer one when importance ties."""
+    best: Optional[_Hit] = None
+    best_key: Optional[Tuple[int, float, float]] = None
+    for hit in hits:
+        rail = any(mode in RAIL_MODES for mode in hit.modes)
+        if not rail and not _is_coach_stop(hit):
+            continue
+        distance = haversine_km(reference[0], reference[1], hit.lat, hit.lon)
+        if distance > NEARBY_RADIUS_KM:
+            continue
+        key = (0 if rail else 1, -hit.importance, distance)
+        if best_key is None or key < best_key:
+            best, best_key = hit, key
+    return best
+
+
+def _box(centre: Tuple[float, float], radius_km: float) -> Tuple[str, str]:
+    """``min`` and ``max`` query values ("lat,lon") of the box around ``centre``."""
+    lat, lon = float(centre[0]), float(centre[1])
+    dlat = radius_km / 111.0
+    dlon = radius_km / (111.0 * max(0.1, math.cos(math.radians(lat))))
+    return f"{lat - dlat:.5f},{lon - dlon:.5f}", f"{lat + dlat:.5f},{lon + dlon:.5f}"
 
 
 def _reference_point(hits: List[_Hit]) -> Optional[Tuple[float, float]]:
@@ -769,7 +822,47 @@ class TransitousProvider:
             found = _pick_bus_anchor(hits, reference, primary)
             if found is not None:
                 return _Place(found.lat, found.lon, found.tz)
+        if centre is not None:
+            reference = (float(centre[0]), float(centre[1]))
+            try:
+                nearby = self._nearby_stops(centre)
+            except _Failure:  # recorded already; the other side may still have its terminal
+                return None
+            coaches = [hit for hit in nearby if _is_coach_stop(hit)]
+            found = _pick_bus_anchor(coaches, reference, primary)
+            if found is not None:
+                return _Place(found.lat, found.lon, found.tz)
         return None
+
+    def _nearby_stops(self, centre: Tuple[float, float]) -> List[_Hit]:
+        """The stops in the box of ``NEARBY_RADIUS_KM`` around ``centre`` (cached ``GEOCODE_TTL_SECONDS``)."""
+        low, high = _box(centre, NEARBY_RADIUS_KM)
+        key = "@" + low + "|" + high  # no folded place name starts with "@"
+        now = _now()
+        with self._lock:
+            hit = self._place_cache.get(key)
+        if hit is not None and now - hit[0] < GEOCODE_TTL_SECONDS:
+            return hit[1]
+
+        url = self.base_url + MAP_STOPS_PATH + "?" + urllib.parse.urlencode({"min": low, "max": high}, safe=",")
+        payload = self._get_json(url)
+        if not isinstance(payload, list):
+            raise self._record_failure(None, "map/stops response is not a list")
+        hits: List[_Hit] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            lat, lon = _num(item.get("lat")), _num(item.get("lon"))
+            if lat is None or lon is None:
+                continue
+            tz = item.get("tz") if isinstance(item.get("tz"), str) else None
+            raw_modes = item.get("modes") if isinstance(item.get("modes"), list) else []
+            modes = tuple(str(mode).strip().upper() for mode in raw_modes)
+            hits.append(_Hit(lat, lon, tz, "STOP", str(item.get("name") or ""), modes,
+                             _num(item.get("importance")) or 0.0))
+        with self._lock:
+            _remember(self._place_cache, key, (now, hits))
+        return hits
 
     def _airports(self) -> AirportDB:
         if self._airport_db is None:
@@ -816,6 +909,8 @@ class TransitousProvider:
             found = _pick_anchor(hits, reference) if reference is not None else None
             if found is not None:
                 break
+        if found is None and centre is not None:
+            found = _pick_nearby_anchor(self._nearby_stops(centre), (float(centre[0]), float(centre[1])))
         entry = (now, None, None, None) if found is None else (now, found.lat, found.lon, found.tz)
         with self._lock:
             _remember(self._anchor_cache, key, entry)
