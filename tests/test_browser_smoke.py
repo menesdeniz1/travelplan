@@ -229,6 +229,14 @@ def test_trip_search_renders_result_cards(chromium, replay_server, no_outbound_n
         assert cards.first.is_visible()
         price_text = cards.first.locator(".tp-price").first.inner_text().strip()
         assert re.search(r"\d", price_text), f"first option card has no price: {price_text!r}"
+
+        # Transitous attribution line: shown only when a leg came from Transitous (the recording has none)
+        has_transitous = any(
+            str(leg.get("source") or "").strip().lower() == "transitous"
+            for opt in payload.get("options") or []
+            for leg in opt.get("legs") or []
+        )
+        assert page.locator("#tripResults .tp-attribution").count() == (1 if has_transitous else 0)
     finally:
         context.close()
 
@@ -236,3 +244,82 @@ def test_trip_search_renders_result_cards(chromium, replay_server, no_outbound_n
     assert not no_outbound_network, f"the server tried to reach the network: {no_outbound_network}"
     # Every external request was answered by a stub or aborted, never fetched
     assert all(not u.startswith(base_url) for u in external_requests)
+
+
+# A trip-search answer with one Transitous train leg, for the attribution line. The operator name carries
+# markup to check that leg text is escaped, never written into the page as HTML.
+_TRANSITOUS_TRIP_PAYLOAD = {
+    "options": [{
+        "kind": "side",
+        "depart_at": "2026-11-12T08:00",
+        "arrive_at": "2026-11-12T14:30",
+        "total_try": 4200,
+        "true_total_try": 4200,
+        "rank_total_try": 4200,
+        "price_complete": True,
+        "duration_mins": 390,
+        "badges": [],
+        "stops": ["VIE"],
+        "risk": {"level": "low", "reasons": []},
+        "legs": [
+            {"type": "flight", "operator": "LOT", "from": "ATH", "to": "VIE",
+             "depart_at": "2026-11-12T08:00", "arrive_at": "2026-11-12T10:00", "price_try": 3000},
+            {"type": "train", "operator": "<img src=x id=injected>OBB", "from": "Wien", "to": "Praha",
+             "depart_at": "2026-11-12T10:30", "arrive_at": "2026-11-12T14:30", "price_try": 1200,
+             "source": "transitous"},
+        ],
+    }],
+    "warnings": [],
+    "searched_dates": [SEARCH_DATE],
+}
+
+
+def test_trip_results_show_transitous_attribution(chromium, replay_server, no_outbound_network):
+    """The real page renders a canned /api/trip-search answer that has a Transitous leg: the attribution
+    line links to transitous.org/sources in a new tab, and the leg's text is escaped."""
+    import json
+
+    base_url = replay_server["url"]
+    page_errors = []
+    context = chromium.new_context(locale="tr-TR", timezone_id="Europe/Istanbul")
+    try:
+        def handle_route(route):
+            url = route.request.url
+            if url.startswith(base_url + "/api/trip-search"):
+                route.fulfill(status=200, content_type="application/json",
+                              body=json.dumps(_TRANSITOUS_TRIP_PAYLOAD))
+            elif url.startswith(base_url + "/"):
+                route.continue_()
+            else:
+                content_type = _EXTERNAL_STUBS.get(route.request.resource_type)
+                if content_type:
+                    route.fulfill(status=200, content_type=content_type, body="/* stubbed by test_browser_smoke */")
+                else:
+                    route.abort()
+
+        context.route("**/*", handle_route)
+        page = context.new_page()
+        page.set_default_timeout(PAGE_TIMEOUT_MS)
+        page.on("pageerror", lambda exc: page_errors.append(str(exc)))
+        page.goto(base_url + "/", wait_until="load")
+
+        page.fill("#tpOrigin", SEARCH_ORIGIN)
+        page.fill("#tpDestination", SEARCH_DESTINATION)
+        page.fill("#tpDateStart", SEARCH_DATE)
+        page.click("#btnTripSearch")
+        page.wait_for_selector("#tripResults .tp-card, #tripResults .tp-error")
+        assert page.locator("#tripResults .tp-error").count() == 0
+        assert not page_errors, f"uncaught exceptions after the search: {page_errors}"
+
+        attribution = page.locator("#tripResults .tp-attribution")
+        assert attribution.count() == 1
+        assert attribution.is_visible()
+        assert "Toplu taşıma verisi" in attribution.inner_text()
+        link = attribution.locator("a")
+        assert link.get_attribute("href") == "https://transitous.org/sources"
+        assert link.get_attribute("target") == "_blank"
+        assert link.get_attribute("rel") == "noopener noreferrer"
+        assert page.locator("#injected").count() == 0, "a leg's operator name was written into the page as HTML"
+    finally:
+        context.close()
+    assert not no_outbound_network, f"the server tried to reach the network: {no_outbound_network}"
