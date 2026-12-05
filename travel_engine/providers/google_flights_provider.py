@@ -451,6 +451,63 @@ def _reset_browser_slots() -> None:
         _slots = None
 
 
+# ---------------------------------------------------------------------------
+# In-flight de-duplication of identical searches (O-3)
+# ---------------------------------------------------------------------------
+
+# How long a caller waits for an identical search that is already running: the longest a running search
+# can take (a browser slot wait, then one browser job) plus a minute for launch spacing and the calendar.
+IN_FLIGHT_WAIT_SECS = BROWSER_SLOT_WAIT_SECS + BROWSER_JOB_TIMEOUT_SECS + 60.0
+
+
+class _InFlight:
+    """One running live search: identical callers wait on `done` and then read its outcome."""
+
+    __slots__ = ("done", "results", "status", "error")
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.results: Optional[List[Dict[str, Any]]] = None
+        self.status: Optional[Dict[str, Any]] = None  # the leader call's own last_search_status
+        self.error: Optional[BaseException] = None
+
+
+# Search key -> running search. Process-wide (page loads and the Google quota are process-wide), so
+# identical searches of two provider instances (server, tracker) share one page. An entry lives only while
+# its search runs: the leader removes it when it finishes, and waiters keep their own reference, so the map
+# never holds more entries than searches running at once.
+_in_flight_lock = threading.Lock()
+_in_flight: Dict[str, _InFlight] = {}
+
+# The status the current thread's last search call wrote (_finish_search or a disk-cache hit). The
+# provider's last_search_status is shared by every thread using the instance; the leader of an in-flight
+# search reads its own call's status here to hand it to the waiters.
+_call_status = threading.local()
+
+
+def _join_in_flight(key: str) -> Tuple[_InFlight, bool]:
+    """The running search of `key` and whether this caller leads it (True: it must run the search)."""
+    with _in_flight_lock:
+        flight = _in_flight.get(key)
+        if flight is not None:
+            return flight, False
+        flight = _in_flight[key] = _InFlight()
+        return flight, True
+
+
+def _end_in_flight(key: str, flight: _InFlight) -> None:
+    """Forget the running search of `key` and wake its waiters (the leader calls this, also on error)."""
+    with _in_flight_lock:
+        if _in_flight.get(key) is flight:
+            del _in_flight[key]
+    flight.done.set()
+
+
+def _in_flight_count() -> int:
+    with _in_flight_lock:
+        return len(_in_flight)
+
+
 class _WorkerTimeout(RuntimeError):
     """The shared browser did not finish a search inside BROWSER_JOB_TIMEOUT_SECS."""
 
@@ -1384,16 +1441,18 @@ class GoogleFlightsProvider:
         if status == STATUS_WRONG_PLACE:
             with GoogleFlightsProvider._shared_lock:
                 GoogleFlightsProvider._stats_wrong_place += 1
+        last = {
+            "status": status,
+            "origin": meta["origin"],
+            "destination": meta["destination"],
+            "date": meta["date"],
+            "count": count,
+            "at": at,
+            "detail": detail,
+        }
         with self._health_lock:
-            self.last_search_status = {
-                "status": status,
-                "origin": meta["origin"],
-                "destination": meta["destination"],
-                "date": meta["date"],
-                "count": count,
-                "at": at,
-                "detail": detail,
-            }
+            self.last_search_status = last
+        _call_status.value = last
         if duration is not None:
             GoogleFlightsProvider.record_page_scrape(status, duration)
         self._update_health(status, at)
@@ -1557,8 +1616,38 @@ class GoogleFlightsProvider:
         norm_dest_query, dest_iata = self._normalize_city(destination)
 
         cache_key = f"{norm_orig_query}_{norm_dest_query}_{departure_date}_{return_date if not is_one_way else 'oneway'}"
-        now_ts = datetime.now(timezone.utc).timestamp()
+        route = route_key(norm_orig_query, norm_dest_query, "oneway" if is_one_way else f"roundtrip:{return_date}")
+        query = {
+            "origin": origin, "destination": destination, "departure_date": departure_date,
+            "return_date": return_date, "is_one_way": is_one_way,
+            "norm_orig_query": norm_orig_query, "orig_iata": orig_iata,
+            "norm_dest_query": norm_dest_query, "dest_iata": dest_iata,
+            "cache_key": cache_key, "route": route,
+        }
 
+        cached = self._cached_results(query)
+        if cached is not None:
+            return cached
+
+        # One live search per key at a time (O-3): an identical search already running is waited for and its
+        # outcome shared, so its page and its quota unit are spent once.
+        while True:
+            flight, leader = _join_in_flight(cache_key)
+            if leader:
+                return self._lead_search(flight, query)
+            shared = self._wait_for_search(flight, query)
+            if shared is not None:
+                return shared
+            # The running search was refused by the quota for its caller's priority: this caller asks the
+            # quota itself (with its own priority, counted under it), after another look at the cache.
+            cached = self._cached_results(query)
+            if cached is not None:
+                return cached
+
+    def _cached_results(self, query: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """The results of `query` from memory (L1) or disk (L2), or None when neither holds them."""
+        cache_key = query["cache_key"]
+        now_ts = datetime.now(timezone.utc).timestamp()
         with self._cache_lock:
             entry = self.cache.get(cache_key)
             if entry is not None and now_ts - entry["timestamp"] < self.cache_ttl:
@@ -1566,24 +1655,107 @@ class GoogleFlightsProvider:
                     GoogleFlightsProvider._stats_l1_hits += 1
                 return entry["results"]
 
-        route = route_key(norm_orig_query, norm_dest_query, "oneway" if is_one_way else f"roundtrip:{return_date}")
         store = self.persistent_cache()
         if store is not None:
-            hit = store.get_results(route, departure_date)
+            hit = store.get_results(query["route"], query["departure_date"])
             if hit is not None:
                 with GoogleFlightsProvider._shared_lock:
                     GoogleFlightsProvider._stats_l2_hits += 1
                 # Served from disk: no page, no health change, no search-log row (it is not a live search).
                 results = hit["results"]
-                self.last_search_status = {
-                    "status": hit["status"], "origin": origin, "destination": destination,
-                    "date": departure_date, "count": len(results), "source": "cache",
+                last = {
+                    "status": hit["status"], "origin": query["origin"], "destination": query["destination"],
+                    "date": query["departure_date"], "count": len(results), "source": "cache",
                     "at": datetime.fromtimestamp(hit["stored_at"], timezone.utc).isoformat(timespec="seconds"),
                     "detail": "persistent cache",
                 }
+                self.last_search_status = last
+                _call_status.value = last
                 if results:
                     self._remember(cache_key, now_ts, results)
                 return results
+        return None
+
+    def _lead_search(self, flight: _InFlight, query: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """Run the search of `query` for every identical caller; the outcome is left in `flight`."""
+        _call_status.value = None
+        try:
+            # An identical search may have finished between this caller's cache look and its joining.
+            results = self._cached_results(query)
+            if results is None:
+                results = self._search_live(query)
+            flight.results = results
+            flight.status = _call_status.value
+            return results
+        except BaseException as exc:
+            flight.error = exc
+            raise
+        finally:
+            _end_in_flight(query["cache_key"], flight)
+
+    def _wait_for_search(self, flight: _InFlight, query: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
+        """Wait for an identical running search and return its results; None: search again yourself.
+
+        The waiter shares the leader's outcome, whatever it is (results, "no_flights", "blocked",
+        "wrong_place", an error): the page was read once and reading it again now would give the same
+        answer for one more quota unit. It records no page, health change or search-log row (it loaded no
+        page), only its own last_search_status, a copy of the leader's. The one exception is a quota refusal
+        ("budget_exhausted"): the quota answers per priority, so a waiter of another priority may be
+        allowed, and the route engine and the tracker see a refusal only in the refusal count of their own
+        priority. Such a waiter asks the quota itself (None). The wait is bounded (IN_FLIGHT_WAIT_SECS); past
+        it the search is reported as "busy", without loading a page.
+        """
+        meta = self._search_meta(query)
+        if not flight.done.wait(IN_FLIGHT_WAIT_SECS):
+            logger.warning("Identical search %s -> %s on %s still running after %.0f s",
+                           query["origin"], query["destination"], query["departure_date"], IN_FLIGHT_WAIT_SECS)
+            self._finish_search(meta, "error", 0, None, "busy: identical search still running")
+            return []
+        status = flight.status
+        if flight.error is not None:
+            last = {
+                "status": "error", "origin": query["origin"], "destination": query["destination"],
+                "date": query["departure_date"], "count": 0, "source": "in_flight",
+                "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "detail": f"identical search failed: {type(flight.error).__name__}: {flight.error}",
+            }
+            self.last_search_status = last
+            _call_status.value = last
+            return []
+        if status is not None and status.get("status") == "budget_exhausted":
+            return None
+        results = flight.results if flight.results is not None else []
+        if status is not None:
+            last = dict(status, source="in_flight", origin=query["origin"], destination=query["destination"])
+            self.last_search_status = last
+            _call_status.value = last
+        if results:
+            self._remember(query["cache_key"], datetime.now(timezone.utc).timestamp(), results)
+        return results
+
+    @staticmethod
+    def _search_meta(query: Dict[str, Any]) -> Dict[str, Any]:
+        is_one_way = query["is_one_way"]
+        orig_iata, dest_iata = query["orig_iata"], query["dest_iata"]
+        return {
+            "origin": query["origin"],
+            "destination": query["destination"],
+            "date": query["departure_date"],
+            "log_origin": orig_iata if len(orig_iata) == 3 else query["norm_orig_query"],
+            "log_destination": dest_iata if len(dest_iata) == 3 else query["norm_dest_query"],
+            "source": "google_flights" if is_one_way else "google_flights_roundtrip",
+            "return_date": None if is_one_way else query["return_date"],
+        }
+
+    def _search_live(self, query: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """One live search: quota unit, browser slot, page read, outcome recorded and cached."""
+        origin, destination = query["origin"], query["destination"]
+        departure_date, return_date = query["departure_date"], query["return_date"]
+        is_one_way = query["is_one_way"]
+        norm_orig_query, norm_dest_query = query["norm_orig_query"], query["norm_dest_query"]
+        cache_key, route = query["cache_key"], query["route"]
+        now_ts = datetime.now(timezone.utc).timestamp()
+        store = self.persistent_cache()
 
         # Build Google Flights Query
         enc_orig = urllib.parse.quote(norm_orig_query)
@@ -1601,15 +1773,7 @@ class GoogleFlightsProvider:
             )
 
         raw_results = []
-        meta = {
-            "origin": origin,
-            "destination": destination,
-            "date": departure_date,
-            "log_origin": orig_iata if len(orig_iata) == 3 else norm_orig_query,
-            "log_destination": dest_iata if len(dest_iata) == 3 else norm_dest_query,
-            "source": "google_flights" if is_one_way else "google_flights_roundtrip",
-            "return_date": None if is_one_way else return_date,
-        }
+        meta = self._search_meta(query)
         if not PLAYWRIGHT_AVAILABLE:
             _warn_playwright_missing()
             self._finish_search(meta, "unavailable", 0, None, "playwright not installed")

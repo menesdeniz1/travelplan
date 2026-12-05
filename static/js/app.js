@@ -415,6 +415,13 @@
       const pill = document.getElementById('multimodalSavingsSummary');
       if (!sec || !list) return;
 
+      if (mmData && mmData.busyMessage) {
+        sec.style.display = 'block';
+        if (pill) pill.style.display = 'none';
+        list.innerHTML = `<div class="tp-error">${escapeHtml(mmData.busyMessage)}</div>`;
+        return;
+      }
+
       if (!mmData || !mmData.has_multimodal || !mmData.multimodal_routes || !mmData.multimodal_routes.length) {
         sec.style.display = 'none';
         return;
@@ -734,8 +741,13 @@
         if (deadline) mmUrl += `&arrive_by=${encodeURIComponent(`${depDate}T${deadline}`)}`;
         mmUrl += `&time_value_try_per_hour=${encodeURIComponent(readTimeValueSetting())}`;
         mmPromise = fetch(mmUrl)
-          .then(r => r.ok ? r.json() : null)
-          .then(tripRes => tripRes ? tripResultToMultiModal(tripRes, maxJourney) : null)
+          .then(async r => {
+            // 429: another trip search is running; say so instead of hiding the section
+            if (r.status === 429) return { busyMessage: await readApiErrorMessage(r) };
+            return r.ok ? r.json() : null;
+          })
+          .then(tripRes => tripRes && tripRes.busyMessage ? tripRes
+            : (tripRes ? tripResultToMultiModal(tripRes, maxJourney) : null))
           .catch(err => {
             console.warn('Multimodal fetch error:', err);
             return null;

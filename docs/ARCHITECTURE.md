@@ -100,12 +100,14 @@ Tarayıcı / Telegram (/gezi, /ara) / takip taraması
 server_v2.TravelPlanAPIHandler.do_GET
   1. Host başlığı kontrolü                                  → 403 (yabancı Host)
   2. _validate_place, _normalize_trip_query                  → 400 (Türkçe mesaj; ör. tarih biçimi)
-  3. trip_planner.plan_trip(origin, destination, time_value_try_per_hour, **trip)
+  3. aynı anda tek gezi araması (_trip_search_lock, beklemeden)  → 429 {"status":"error", "message": "Şu anda başka bir gezi araması sürüyor…", "error":"busy"}
+  4. trip_planner.plan_trip(origin, destination, time_value_try_per_hour, **trip)
      exception                                               → 500 {"status":"error", ...}
+     (kilit arama bitince, hata verse de bırakılır; Telegram ve takip taraması bu kilidi almaz)
   ▼
 TripPlanner.plan_trip
-  4. requested tarihler; flex_days > 0 ise _expand_flex_dates (en fazla 7 tarih)
-  5. _search_one(giden) → _search_with_engine
+  5. requested tarihler; flex_days > 0 ise _expand_flex_dates (en fazla 7 tarih)
+  6. _search_one(giden) → _search_with_engine
        RouteEngine.search(...)  (aşağıda §4)
          └ Kara yolu (RegioJet, FlixBus, Trenitalia, Transitous, Google Maps, obilet, tablo, tahmin): find_ground (§5)
          └ uçuş: GoogleFlightsProvider.search_flights (§7)
@@ -113,10 +115,10 @@ TripPlanner.plan_trip
        include_side_routes=False → yalnız uçuş seçenekleri; ground tek bacaklar çıkarılır
        sonuç: options (cap'e kırpılmış), best/cheapest/fastest, best_direct/best_side_route,
               cheapest_direct/cheapest_side_route, warnings, budget_exhausted, flight_searches, candidates
-  6. return_dates varsa: _search_one(dönüş) (yer değiştirmiş) → roundtrip.combine_roundtrip
+  7. return_dates varsa: _search_one(dönüş) (yer değiştirmiş) → roundtrip.combine_roundtrip
      (roundtrip.combos, ilk 10) + roundtrip.cheapest_side_combo (tüm çiftler arasından; yoksa None)
-  7. search_log varsa: advisor.advice_for_route(...)  → "advice" (hata olursa None; arama başarısız olmaz)
-  8. flex_summary (flex_days > 0 ise)
+  8. search_log varsa: advisor.advice_for_route(...)  → "advice" (hata olursa None; arama başarısız olmaz)
+  9. flex_summary (flex_days > 0 ise)
   ▼
 JSON yanıt (200): query, options, best_*, cheapest_*, fastest, searched_dates, flight_searches,
                   warnings, budget_exhausted, candidates, [flex], [roundtrip], [advice]
@@ -338,6 +340,7 @@ Fiyat "tutar + para birimi" olarak da taşınır. Geçiş ekleyicidir: eski `*_t
 
 ### 7.1 Arama akışı
 1. Önbellek: `(origin, destination, date, return_date)` anahtarı; TTL 600 sn. Yalnızca boş olmayan sonuçlar önbelleğe alınır. Önbellek 100'ü geçince en eski 20 kayıt silinir.
+1a. Süren aramaya katılma (O-3): önbellekte olmayan bir anahtar için süreç genelinde (bütün sağlayıcı örnekleri) aynı anda tek canlı arama yürür. İlk çağrı (öncü) önbelleğe bir kez daha bakar, sonra aşağıdaki adımları yürütür; aynı anahtarla gelenler onun bitmesini bekler (en çok `IN_FLIGHT_WAIT_SECS` = slot beklemesi + iş zaman aşımı + 60 sn; aşılırsa sayfa yüklemeden `error` "busy") ve sonucunu paylaşır: sayfa ve kota birimi bir kez harcanır. Bekleyen sonucu ne olursa olsun paylaşır (sonuçlar, `no_flights`, `blocked`, `wrong_place`, hata; öncü istisna attıysa boş liste ve `error`); kendi `last_search_status`'u öncününkinin kopyasıdır (`source: "in_flight"`); sayfa, sağlık, arama günlüğü kaydı yazmaz. Tek istisna kota reddidir (`budget_exhausted`): kota önceliğe göre karar verdiği ve motor ile takip reddi kendi önceliklerinin sayacından okuduğu için bekleyen kotaya kendi önceliğiyle yeniden sorar (ret de onun önceliğine sayılır). Kayıt yalnız arama sürerken haritada kalır; öncü bitince (hata da olsa) silinir.
 2. Playwright yoksa `unavailable`; engel soğuması (`_blocked_until`) aktifse `blocked_cooldown`; Google sayfa kotası (`google_budget.take`) reddederse `budget_exhausted` (boş liste, önbelleğe alınmaz, `stats()["budget_refused"]` artar; motor ve takip bunu "uçuş yok"tan ayırır, §4.2 ve §9.2).
 3. Tarayıcı slotu (`TRAVELPLAN_MAX_BROWSERS`, varsayılan 1). Slot 300 sn içinde alınamazsa `error` ("busy").
 4. Aralık: aramalar arasında en az `min_interval_secs` (2 sn), süreç genelinde paylaşılan bir zamanlayıcıyla.
@@ -477,7 +480,8 @@ Eski motordan kalan ölü kod kaldırıldı: `RailBusProvider.find_ground_next` 
 
 ## 13. Eşzamanlılık, güvenlik ve hata toleransı
 
-- **Sunucu:** `ThreadingHTTPServer`; her istek kendi iş parçacığında. `daemon_threads=True`.
+- **Sunucu:** `ThreadingHTTPServer`; her istek kendi iş parçacığında. `daemon_threads=True`. `/api/trip-search` aynı anda tek arama yürütür; ikincisi beklemeden 429 alır (§3). Gezi formu mesajı `message` alanından gösterir; canlı uçuş sayfasındaki çok modlu bölüm 429'da bu mesajı yazar (diğer hatalarda eskisi gibi gizlenir).
+- **Özdeş uçuş araması:** aynı anahtarlı eşzamanlı `search_flights` çağrıları tek sayfa yükler (§7.1, 1a).
 - **Host ve Origin:** GET ve POST'ta `Host` yalnızca `localhost`, `127.0.0.1`, `TRAVELPLAN_HOST` veya `TRAVELPLAN_ALLOWED_HOSTS` içindeki bir ad olmalıdır (DNS rebinding). POST'ta `Origin` yoksa (aynı kaynak veya curl) ya da bu adlardan biri ve sunucunun portuysa kabul edilir.
 - **Statik dosyalar:** yalnızca `STATIC_FILES` içindeki beş yol sunulur. Dizin geçişi yapılamaz.
 - **Gövde:** en fazla 1 MB, JSON nesnesi olmalıdır.

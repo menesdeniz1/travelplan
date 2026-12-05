@@ -295,6 +295,10 @@ daemon_tracker = DaemonTracker(
     rail_provider=rail_provider,
 )
 
+# Held while an /api/trip-search runs: one trip search at a time from the web UI (O-3).
+_trip_search_lock = threading.Lock()
+TRIP_SEARCH_BUSY_MESSAGE = "Şu anda başka bir gezi araması sürüyor. O bitince tekrar deneyin."
+
 
 def _parse_trip_date(value: str) -> str:
     if not TRIP_DATE_RE.fullmatch(value):
@@ -986,6 +990,15 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"status": "error", "message": str(e)})
                 return
 
+            # One trip search at a time (O-3): a second one answers "busy" at once instead of queueing
+            # behind the first for the same Google pages. Telegram and watch scans do not take this lock.
+            if not _trip_search_lock.acquire(blocking=False):
+                self._send_json(429, {
+                    "status": "error",
+                    "message": TRIP_SEARCH_BUSY_MESSAGE,
+                    "error": "busy",
+                })
+                return
             try:
                 result = trip_planner.plan_trip(
                     origin=origin,
@@ -1001,6 +1014,8 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                     "error": str(e),
                 })
                 return
+            finally:
+                _trip_search_lock.release()
 
             try:
                 search_log.record_run(
