@@ -183,6 +183,7 @@ Tarayıcıda **http://localhost:8085** adresini açın. Sunucu varsayılan olara
 | `TELEGRAM_CHAT_ID` | boş | Sahip sohbet ID'si. `config.json` içinde varsa o kullanılır. |
 | `TRAVELPLAN_TRANSITOUS` | `0` (kapalı) | `1` ise Transitous'tan gerçek tren/otobüs saatleri alınır (isteğe bağlı kaynak). Açmadan önce Transitous ekibine bildirin; bkz. Veri kaynakları. |
 | `TRAVELPLAN_TRANSITOUS_URL` | `https://api.transitous.org/api` | Transitous API taban adresi (sürüm yolu olmadan, ör. kendi MOTIS kurulumunuz için `https://motis.ornek/api`; sağlayıcı `/v6/plan` ve `/v1/geocode` yollarını kendi ekler). Sondaki `/` ve eski biçimdeki `/v1` kırpılır; boş değer varsayılanı kullanır. Sağlayıcı kurulurken okunur (değişiklik için sunucuyu yeniden başlatın). Açma/kapama yine `TRAVELPLAN_TRANSITOUS` ile yapılır. |
+| `TRAVELPLAN_TRANSITOUS_MIN_INTERVAL` | `1` | Transitous istekleri arasındaki en kısa bekleme (saniye, ondalıklı; `0` beklemeyi kaldırır, kendi MOTIS sunucunuz için). Geçersiz ya da negatif değer varsayılana döner ve uyarı yazılır. Taban adres `api.transitous.org` iken 1 sn'nin altına inilmez. Sağlayıcı kurulurken okunur. |
 | `TRAVELPLAN_MAPS_BUDGET` | `4` | Bir arama için en fazla Google Haritalar sayfa yüklemesi (yedek kaynak). `0` Maps'i kapatır. Bkz. Veri kaynakları. |
 | `TRAVELPLAN_HOTELS` | `0` (kapalı) | `1` ise gece beklemesinde Google Hotels üzerinden gerçek otel fiyatı aranır (isteğe bağlı / opt-in kaynak). |
 | `TRAVELPLAN_HOTELS_BUDGET` | `2` | Bir rota araması için en fazla Google Hotels sayfa yüklemesi. |

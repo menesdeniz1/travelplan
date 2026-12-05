@@ -1112,5 +1112,74 @@ class BaseUrlTests(_ProviderCase):
         self.assertFalse(any("env.example.test" in r.full_url for r in self.net.calls))
 
 
+class MinIntervalEnvTests(_ProviderCase):
+    """Spacing: ``min_interval_secs`` argument, else TRAVELPLAN_TRANSITOUS_MIN_INTERVAL, else one second;
+    never below one second against the public api.transitous.org."""
+
+    LOCAL = "http://127.0.0.1:8080/api"
+
+    def setUp(self):
+        super().setUp()
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop(tp.ENV_URL, None)
+        os.environ.pop(tp.ENV_MIN_INTERVAL, None)
+
+    def _from_env(self, value, base_url=None):
+        os.environ[tp.ENV_MIN_INTERVAL] = value
+        return self._make(min_interval_secs=None, base_url=base_url)
+
+    def _sleeps(self, provider):
+        slept = []
+        with mock.patch.object(tp, "_limiter", tp._RateLimiter()),                 mock.patch.object(tp, "_sleep", side_effect=slept.append),                 mock.patch.object(tp, "_now", return_value=100.0):
+            provider.search("Milano", "Venezia", _DAY, from_coord=MILANO, to_coord=VENEZIA)
+            provider.search("Milano", "Venezia", _DAY, earliest_dep_time="09:00",
+                            from_coord=MILANO, to_coord=VENEZIA)
+        self.assertEqual(len(self.net.plan_calls()), 2)
+        return slept
+
+    def test_unset_keeps_one_second(self):
+        for base_url in (None, self.LOCAL):
+            provider = self._make(min_interval_secs=None, base_url=base_url)
+            self.assertEqual(provider.min_interval_secs, tp.DEFAULT_MIN_INTERVAL_SECS)
+        os.environ[tp.ENV_MIN_INTERVAL] = "  "
+        self.assertEqual(self._make(min_interval_secs=None).min_interval_secs, 1.0)
+
+    def test_the_variable_is_read_for_an_own_server(self):
+        self.assertEqual(self._from_env(" 0.25 ", self.LOCAL).min_interval_secs, 0.25)
+        self.assertEqual(self._from_env("3", self.LOCAL).min_interval_secs, 3.0)
+        self.assertEqual(self._from_env("2.5").min_interval_secs, 2.5)  # above the floor: public too
+
+    def test_zero_removes_the_wait_on_a_local_server(self):
+        provider = self._from_env("0", self.LOCAL)
+        self.assertEqual(provider.min_interval_secs, 0.0)
+        self.assertEqual(self._sleeps(provider), [])
+
+    def test_the_public_service_keeps_one_second(self):
+        for value in ("0", "0.5"):
+            with self.assertLogs(tp.logger, level="WARNING") as logs:
+                provider = self._from_env(value)
+            self.assertEqual(provider.min_interval_secs, tp.DEFAULT_MIN_INTERVAL_SECS, value)
+            self.assertIn(tp.ENV_MIN_INTERVAL, logs.output[0])
+        os.environ[tp.ENV_URL] = "https://api.transitous.org/api/v1"
+        with self.assertLogs(tp.logger, level="WARNING"):
+            provider = self._from_env("0")
+        slept = self._sleeps(provider)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 1.0)
+
+    def test_an_invalid_value_falls_back_to_one_second_with_a_warning(self):
+        for value in ("abc", "-1", "nan", "inf", "1,5"):
+            with self.assertLogs(tp.logger, level="WARNING") as logs:
+                provider = self._from_env(value, self.LOCAL)
+            self.assertEqual(provider.min_interval_secs, tp.DEFAULT_MIN_INTERVAL_SECS, value)
+            self.assertIn(tp.ENV_MIN_INTERVAL, logs.output[0])
+
+    def test_the_argument_overrides_the_variable(self):
+        os.environ[tp.ENV_MIN_INTERVAL] = "5"
+        self.assertEqual(self._make(min_interval_secs=0, base_url=self.LOCAL).min_interval_secs, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

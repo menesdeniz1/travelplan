@@ -24,7 +24,10 @@ Sonra TravelPlan'ı başlatırken:
 ```
 TRAVELPLAN_TRANSITOUS=1
 TRAVELPLAN_TRANSITOUS_URL=http://127.0.0.1:8080/api
+TRAVELPLAN_TRANSITOUS_MIN_INTERVAL=0
 ```
+
+`TRAVELPLAN_TRANSITOUS_MIN_INTERVAL` istekler arası en kısa beklemedir (saniye, ondalıklı; `0` beklemeyi kaldırır). Verilmezse 1 sn. Geçersiz ya da negatif değer 1 sn'ye döner ve uyarı yazılır. Taban adres herkese açık `api.transitous.org` iken 1 sn'nin altına inilmez (daha küçük değer 1 sn sayılır, uyarı yazılır). Sağlayıcı kurulurken okunur.
 
 - `all`: MOTIS sürümünü (`v2.11.4`, GitHub sürümündeki SHA-256 ile doğrulanır), Geofabrik'ten ülke haritasını ve `scripts/motis/regions.json`'daki GTFS beslemelerini indirir; `config.yml` yazar; `motis import` çalıştırıp süre, tepe RAM ve disk ölçer (`measure.json`).
 - Her şey repo kökündeki `.motis/` altında durur (git'e girmez). Var olan dosya yeniden indirilmez; yenilemek için `--refresh`.
@@ -93,7 +96,7 @@ Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla 
 
 2. **Otogar şehir merkezinden uzaksa sonuç çıkmıyor.** Antalya → İzmir için FlixBus verisinde günde en az 3 doğrudan sefer var (otogar koordinatlarıyla sorulunca geliyor), ama TravelPlan 0 döndürdü. Neden: sağlayıcı her şehir için tek bir "istasyon çapası" seçiyor; İzmir'de bu Basmane garı oluyor, otogar oradan 7 km. Bu açık Transitous'ta da aynen vardı, MOTIS'e özgü değil. **Düzeltildi:** ilk arama boş dönerse sağlayıcı aramayı bir kez de otogarlar arasında yineliyor (ilk çapadan en az 1 km uzaktaki otobüs durağı). Sınırı: ilk arama tren bulduysa otobüsler ayrıca aranmaz; ek istek yalnız boş aramalarda atılır.
 
-3. **Sağlayıcının hız sınırı kendi sunucuna da uygulanıyor.** `min_interval_secs` varsayılanı 1 sn; kendi MOTIS'inde gereksiz. Denemede 0 verildi. **Öneri:** taban URL yerel/özel olduğunda aralık 0 olsun ya da ayrı bir ortam değişkeniyle ayarlansın.
+3. **Sağlayıcının hız sınırı kendi sunucuna da uygulanıyor.** `min_interval_secs` varsayılanı 1 sn; kendi MOTIS'inde gereksiz. Denemede 0 verildi. **Çözüldü:** `TRAVELPLAN_TRANSITOUS_MIN_INTERVAL` ortam değişkeni eklendi (bkz. "Nasıl çalıştırılır"). Verilmezse davranış aynı (1 sn); taban adrese göre otomatik sıfırlama yapılmaz; `api.transitous.org` için 1 sn alt sınır korunur.
 
 4. **MOTIS tek harita dosyası alıyor.** Birden çok ülke için Geofabrik dosyaları önce birleştirilmeli (`osmium merge`). `osmium` Windows'ta hazır gelmiyor; Linux/WSL/Docker gerekir. Çok ülkeli denemenin önündeki tek gerçek engel bu.
 
@@ -122,5 +125,5 @@ Bu kurulumla da kapanmayanlar (besleme yok): Türkiye'nin yerli otobüs firmalar
 1. ~~`bg` ve `gr` bölgelerini tek tek içe aktar.~~ Yapıldı.
 2. Linux/WSL/Docker üzerinde üç ülke haritasını birleştir, sınır ötesi rotayı dene (İstanbul → Sofya, Sofya → Selanik). Bu makinede WSL, Docker ve `osmium` yok; kurulmaları gerekir.
 3. Hedef bölgenin tamamını ölç; B yolu için sunucu boyutunu bu ölçümden çıkar.
-4. Bulgu 3'teki hız sınırı değişikliğine karar ver; Yunanistan'da boş kalan iki rotanın nedenini beslemeden doğrula.
+4. Yunanistan'da boş kalan iki rotanın nedenini beslemeden doğrula.
 5. Besleme sahiplerinden ticari kullanım izinlerini sor (B kararından önce).

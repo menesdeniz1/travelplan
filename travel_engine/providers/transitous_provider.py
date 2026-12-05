@@ -54,7 +54,10 @@ resource intensive, so the owner contacts the Transitous team before enabling it
 Own MOTIS instance: the base URL (``API_BASE`` by default, without a version path) can be replaced with
 the ``base_url`` constructor argument or, when that is not given, the ``TRAVELPLAN_TRANSITOUS_URL``
 environment variable (read when the provider is built). A trailing version path (``/v1``) in the given
-value is dropped; the provider adds the version of each endpoint itself.
+value is dropped; the provider adds the version of each endpoint itself. An own server does not need the
+one-second spacing: ``TRAVELPLAN_TRANSITOUS_MIN_INTERVAL`` (seconds, ``0`` allowed) replaces it when the
+``min_interval_secs`` argument is not given. Against ``api.transitous.org`` it never goes below
+``DEFAULT_MIN_INTERVAL_SECS`` (see ``resolve_min_interval``).
 
 Segments: one ``ScheduledSegment`` per journey covering the whole trip (walk legs included). Times are
 converted from UTC to the local time zone of the first and last stop. ``is_estimated`` is False (real
@@ -99,6 +102,11 @@ DEFAULT_USER_AGENT = "TravelPlan/1.0 (+https://github.com/menesdeniz1/travelplan
 DEFAULT_CACHE_TTL_SECONDS = 30 * 60
 GEOCODE_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_MIN_INTERVAL_SECS = 1.0
+# Seconds between requests (own MOTIS instance: 0 is fine). Read once, when the provider is built; see
+# ``resolve_min_interval``.
+ENV_MIN_INTERVAL = "TRAVELPLAN_TRANSITOUS_MIN_INTERVAL"
+# The public service: its spacing never goes below DEFAULT_MIN_INTERVAL_SECS, whatever the variable says.
+PUBLIC_HOST = "api.transitous.org"
 BLOCKED_STATUSES = frozenset({429})
 BLOCK_COOLDOWN_SECONDS = 15 * 60
 TRANSIT_MODES = "RAIL,BUS,COACH"
@@ -182,6 +190,30 @@ def resolve_base_url(base_url: Optional[str] = None) -> str:
         if value:
             return value
     return API_BASE
+
+
+def resolve_min_interval(base_url: str) -> float:
+    """Seconds between requests from ``TRAVELPLAN_TRANSITOUS_MIN_INTERVAL``, else ``DEFAULT_MIN_INTERVAL_SECS``.
+
+    Unset or blank: the default. Not a number, negative or not finite: the default, with a warning. On
+    ``PUBLIC_HOST`` a value below the default is raised to the default, with a warning.
+    """
+    raw = os.environ.get(ENV_MIN_INTERVAL, "").strip()
+    if not raw:
+        return DEFAULT_MIN_INTERVAL_SECS
+    try:
+        value = float(raw)
+    except ValueError:
+        value = -1.0
+    if not math.isfinite(value) or value < 0:
+        logger.warning("%s=%r is not a non-negative number of seconds; using %.1f",
+                       ENV_MIN_INTERVAL, raw, DEFAULT_MIN_INTERVAL_SECS)
+        return DEFAULT_MIN_INTERVAL_SECS
+    if value < DEFAULT_MIN_INTERVAL_SECS and urllib.parse.urlsplit(base_url).hostname == PUBLIC_HOST:
+        logger.warning("%s=%s is below %.1f s for the public %s; using %.1f",
+                       ENV_MIN_INTERVAL, raw, DEFAULT_MIN_INTERVAL_SECS, PUBLIC_HOST, DEFAULT_MIN_INTERVAL_SECS)
+        return DEFAULT_MIN_INTERVAL_SECS
+    return value
 
 
 def is_enabled() -> bool:
@@ -645,7 +677,7 @@ class TransitousProvider:
         self,
         timeout: float = 10.0,
         cache_ttl: int = DEFAULT_CACHE_TTL_SECONDS,
-        min_interval_secs: float = DEFAULT_MIN_INTERVAL_SECS,
+        min_interval_secs: Optional[float] = None,
         user_agent: str = DEFAULT_USER_AGENT,
         airport_db: Optional[AirportDB] = None,
         anchor_cache_path: Optional[str] = DEFAULT_ANCHOR_CACHE_PATH,
@@ -655,7 +687,9 @@ class TransitousProvider:
         self.base_url = resolve_base_url(base_url)
         self.timeout = timeout
         self.cache_ttl = cache_ttl
-        self.min_interval_secs = min_interval_secs
+        # None: TRAVELPLAN_TRANSITOUS_MIN_INTERVAL, else DEFAULT_MIN_INTERVAL_SECS (see resolve_min_interval)
+        self.min_interval_secs = (resolve_min_interval(self.base_url) if min_interval_secs is None
+                                  else min_interval_secs)
         self.user_agent = user_agent
         self.anchor_cache_path = anchor_cache_path  # None keeps the anchor cache in memory only
         self._airport_db = airport_db
