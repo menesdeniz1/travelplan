@@ -80,13 +80,25 @@ class PackageNamesTests(unittest.TestCase):
 
 class SubmoduleImportTests(unittest.TestCase):
     def test_each_submodule_imports_in_a_clean_process(self):
-        for name in SUBMODULES:
-            with self.subTest(module=name):
-                proc = subprocess.run(
-                    [sys.executable, "-c", f"import travel_engine.route_engine.{name}"],
-                    cwd=ROOT, capture_output=True, text=True, timeout=120,
-                )
-                self.assertEqual(proc.returncode, 0, proc.stderr)
+        # Every submodule still gets its own clean interpreter; the processes are only started together
+        # instead of one after another.
+        procs = {
+            name: subprocess.Popen(
+                [sys.executable, "-c", f"import travel_engine.route_engine.{name}"],
+                cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            for name in SUBMODULES
+        }
+        try:
+            for name, proc in procs.items():
+                with self.subTest(module=name):
+                    _, stderr = proc.communicate(timeout=120)
+                    self.assertEqual(proc.returncode, 0, f"travel_engine.route_engine.{name}:\n{stderr}")
+        finally:
+            for proc in procs.values():
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
 
     def test_submodules_import_only_earlier_submodules(self):
         """One-way dependencies (constants -> ... -> engine); TYPE_CHECKING-only imports are not run."""

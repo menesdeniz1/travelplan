@@ -552,7 +552,7 @@
             </div>
           </div>
         `;
-      }).join('');
+      }).join('') + transitousAttributionHtml(optionsHaveTransitousLeg(routes));
 
       renderMultiModalMap(routes);
     }
@@ -2419,6 +2419,24 @@
       return entry ? ` <span class="${entry[1]}">${escapeHtml(entry[0])}</span>` : '';
     }
 
+    // Data-source attribution for Transitous (https://transitous.org/sources): one line under the results,
+    // shown only when at least one shown leg came from Transitous (`source: "transitous"`).
+    const TRANSITOUS_SOURCES_URL = 'https://transitous.org/sources';
+    function isTransitousLeg(leg) {
+      return isPlainObject(leg) && String(leg.source || '').trim().toLowerCase() === 'transitous';
+    }
+    function optionsHaveTransitousLeg(options) {
+      return (Array.isArray(options) ? options : []).some(o => isPlainObject(o)
+        && [].concat(Array.isArray(o.legs) ? o.legs : [], Array.isArray(o.segments) ? o.segments : [])
+          .some(isTransitousLeg));
+    }
+    function transitousAttributionHtml(show) {
+      if (!show) return '';
+      return `<div class="tp-stats tp-attribution">${escapeHtml('Toplu taşıma verisi:')} `
+        + `<a href="${safeUrl(TRANSITOUS_SOURCES_URL)}" target="_blank" rel="noopener noreferrer">`
+        + `${escapeHtml('Transitous ve katkı veren kaynaklar')}</a></div>`;
+    }
+
     // One line for the header tooltip: a ground source's /api/health entry in plain Turkish
     function groundStatusText(h) {
       if (!h || typeof h !== 'object') return 'bilinmiyor';
@@ -2888,6 +2906,12 @@
           ${listHtml}
           ${nearMissHtml}
           ${renderTripCombos(data)}
+          ${transitousAttributionHtml(optionsHaveTransitousLeg([].concat(
+            options,
+            nearMisses,
+            TRIP_SUMMARY_SLOTS.map(slot => data[slot.key]),
+            rt && isPlainObject(rt.return) && Array.isArray(rt.return.options) ? rt.return.options : []
+          )))}
         </div>`;
     }
 

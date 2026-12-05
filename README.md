@@ -194,6 +194,7 @@ Tarayıcıda **http://localhost:8085** adresini açın. Sunucu varsayılan olara
 | `TRAVELPLAN_PREFETCH_WINDOW` | `03:00-05:00` | Gece ön taramasının yerel saat aralığı. |
 | `TRAVELPLAN_GOOGLE_HOURLY_LIMIT` | `60` | Süreç genelinde saatlik Google isteği sınırı. |
 | `TRAVELPLAN_GOOGLE_DAILY_LIMIT` | `300` | Süreç genelinde günlük Google isteği sınırı. |
+| `TRAVELPLAN_DEFER_QUEUE` | boş (kapalı) | `1`, `true` veya `yes` (büyük/küçük harf fark etmez) ise rota motorunda ertelemeli uçuş sorgusu kuyruğu açılır; başka her değer kapalıdır. Her aramada okunur; `RouteEngine(defer_queue=...)` verilirse onun değeri geçerlidir. Deneysel: varsayılanı açmak kasetlerin canlı yeniden kaydını bekliyor. Ayrıntı: `docs/ARCHITECTURE.md` §4.2 "Ertelemeli kuyruk" ve `docs/OPTIMIZASYON_YOL_HARITASI.md` O-9. |
 | `TRAVELPLAN_RECORD_DIR` / `TRAVELPLAN_REPLAY_DIR` | boş | Kaynak çağrılarını bu dizine JSON olarak kaydeder / ağa çıkmadan bu dizinden tekrar oynatır (`travel_engine/replay.py`). |
 | `TRAVELPLAN_ENV_FILE` | repo kökü `.env` | Okunacak `.env` dosyasının yolu (kabukta veya servis tanımında ayarlanır). |
 
