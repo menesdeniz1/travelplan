@@ -464,6 +464,168 @@ class GeocodeAnchorTests(_ProviderCase):
         self.assertIsNone(tp._pick_anchor(hits[2:], centre))
 
 
+class BusAnchorTests(_ProviderCase):
+    """An empty search is repeated once between the coach terminals (second anchor)."""
+
+    # Two invented towns (not in the airport table): rail station in the centre, coach terminal 5-6 km out.
+    A_RAIL, A_BUS = (40.0000, 30.0000), (40.0500, 30.0000)
+    B_RAIL, B_BUS = (40.0000, 33.0000), (40.0000, 33.0700)
+
+    def setUp(self):
+        super().setUp()
+        self.geocodes = {
+            "Aville": self._town("Aville", self.A_RAIL, self.A_BUS),
+            "Bville": self._town("Bville", self.B_RAIL, self.B_BUS),
+        }
+        self.plans = []  # one reply per plan request, in order; the last one repeats
+        patcher = mock.patch.object(tp.urllib.request, "urlopen", side_effect=self._reply)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.requests = []
+
+    @staticmethod
+    def _town(name, rail, bus, with_bus=True):
+        hits = [
+            {"type": "PLACE", "name": name, "lat": rail[0], "lon": rail[1], "tz": "Europe/Istanbul"},
+            {"type": "STOP", "name": name + " Gar", "lat": rail[0], "lon": rail[1], "tz": "Europe/Istanbul",
+             "modes": ["HIGHSPEED_RAIL"]},
+        ]
+        if with_bus:
+            hits.append({"type": "STOP", "name": name + " bus station", "lat": bus[0], "lon": bus[1],
+                         "tz": "Europe/Istanbul", "modes": ["BUS"]})
+        return hits
+
+    def _reply(self, request, timeout=None):
+        self.requests.append(request)
+        url = request.full_url
+        if "/v1/geocode" in url:
+            return _FakeResponse(json.dumps(self.geocodes[_query(request)["text"]]).encode())
+        index = len(self._plan_requests()) - 1
+        reply = self.plans[min(index, len(self.plans) - 1)]
+        if isinstance(reply, int):
+            raise urllib.error.HTTPError(url, reply, "fake", {}, None)
+        return _FakeResponse(json.dumps({"itineraries": reply}).encode())
+
+    def _plan_requests(self):
+        return [r for r in self.requests if "/v6/plan" in r.full_url]
+
+    def _coach(self):
+        frm = {"name": "Aville bus station", "lat": self.A_BUS[0], "lon": self.A_BUS[1], "tz": "Europe/Istanbul"}
+        to = {"name": "Bville bus station", "lat": self.B_BUS[0], "lon": self.B_BUS[1], "tz": "Europe/Istanbul"}
+        start, end = "2026-11-05T06:00:00Z", "2026-11-05T10:00:00Z"
+        return _itinerary([_leg("COACH", frm, to, start, end, 260000, agency="Otobüs A.Ş.")], start, end, 0)
+
+    @staticmethod
+    def _coord(pair):
+        return f"{pair[0]:.6f},{pair[1]:.6f}"
+
+    def test_empty_search_is_repeated_between_the_coach_terminals(self):
+        self.plans = [[], [self._coach()]]
+        segs = self.provider.search("Aville", "Bville", _DAY)
+        self.assertEqual([(s.departure_time, s.mode, s.operator) for s in segs], [("09:00", "bus", "Otobüs A.Ş.")])
+        first, second = (_query(r) for r in self._plan_requests())
+        self.assertEqual((first["fromPlace"], first["toPlace"]), (self._coord(self.A_RAIL), self._coord(self.B_RAIL)))
+        self.assertEqual((second["fromPlace"], second["toPlace"]), (self._coord(self.A_BUS), self._coord(self.B_BUS)))
+
+    def test_a_search_with_journeys_is_not_repeated(self):
+        self.plans = [[self._coach()]]
+        self.assertEqual(len(self.provider.search("Aville", "Bville", _DAY)), 1)
+        self.assertEqual(len(self._plan_requests()), 1)
+
+    def test_a_side_without_a_coach_terminal_keeps_its_first_anchor(self):
+        self.geocodes["Bville"] = self._town("Bville", self.B_RAIL, self.B_BUS, with_bus=False)
+        self.plans = [[], [self._coach()]]
+        self.assertEqual(len(self.provider.search("Aville", "Bville", _DAY)), 1)
+        second = _query(self._plan_requests()[1])
+        self.assertEqual((second["fromPlace"], second["toPlace"]), (self._coord(self.A_BUS), self._coord(self.B_RAIL)))
+
+    def test_no_coach_terminal_on_either_side_means_no_second_request(self):
+        for name, rail, bus in (("Aville", self.A_RAIL, self.A_BUS), ("Bville", self.B_RAIL, self.B_BUS)):
+            self.geocodes[name] = self._town(name, rail, bus, with_bus=False)
+        self.plans = [[]]
+        self.assertEqual(self.provider.search("Aville", "Bville", _DAY), [])
+        self.assertEqual(len(self._plan_requests()), 1)
+
+    def test_places_given_as_coordinates_are_never_moved(self):
+        self.plans = [[]]
+        segs = self.provider.search("Aville", "Bville", _DAY, from_coord=self.A_RAIL, to_coord=self.B_RAIL)
+        self.assertEqual(segs, [])
+        self.assertEqual(len(self.requests), 1)  # one plan request, no geocode
+
+    def test_a_failed_second_request_leaves_the_empty_result(self):
+        self.plans = [[], 500]
+        self.assertEqual(self.provider.search("Aville", "Bville", _DAY), [])
+        self.assertEqual(len(self._plan_requests()), 2)
+
+    def test_pick_bus_anchor_rules(self):
+        primary = tp._Place(40.0, 30.0, None)
+        reference = (40.0, 30.0)
+
+        def hit(name, lat, modes=("BUS",), kind="STOP"):
+            return tp._Hit(lat, 30.0, None, kind, name, tuple(modes))
+
+        def pick(hits):
+            return tp._pick_bus_anchor(hits, reference, primary)
+
+        self.assertIsNone(pick([hit("Gar yanı durak", 40.004)]))  # 0.4 km from the first anchor
+        self.assertIsNone(pick([hit("Uzak otogar", 40.30)]))  # 33 km from the centre
+        self.assertIsNone(pick([hit("Aktarma merkezi", 40.05, modes=("BUS", "REGIONAL_RAIL"))]))  # rail stop
+        self.assertIsNone(pick([hit("Otogar", 40.05, kind="PLACE")]))
+        self.assertIsNone(pick([hit("Meydan", 40.05, modes=())]))  # neither a bus mode nor a terminal name
+        self.assertEqual(pick([hit("Şehirlerarası Otogarı", 40.05, modes=())]).name, "Şehirlerarası Otogarı")
+        both = [hit("Mahalle durağı", 40.02), hit("Aville bus station", 40.06)]
+        self.assertEqual(pick(both).name, "Aville bus station")  # a named terminal beats a nearer bus stop
+
+
+class SpellingAnchorTests(_ProviderCase):
+    """A name the server has no stop for: the other known spellings of the city are geocoded in turn."""
+
+    SOFIA_STATION = (42.71296, 23.32089)
+
+    def setUp(self):
+        super().setUp()
+        self.requests = []
+        self.known = {"Sofia": [
+            {"type": "STOP", "name": "Sofia", "lat": self.SOFIA_STATION[0], "lon": self.SOFIA_STATION[1],
+             "tz": "Europe/Sofia", "modes": ["REGIONAL_RAIL"]},
+        ]}
+        patcher = mock.patch.object(tp.urllib.request, "urlopen", side_effect=self._reply)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _reply(self, request, timeout=None):
+        self.requests.append(request)
+        if "/v1/geocode" in request.full_url:
+            text = _query(request)["text"]
+            place = [{"type": "PLACE", "name": text, "lat": 42.6977, "lon": 23.3219}]
+            return _FakeResponse(json.dumps(self.known.get(text, place)).encode())
+        return _FakeResponse(json.dumps({"itineraries": []}).encode())
+
+    def _geocoded(self):
+        return [_query(r)["text"] for r in self.requests if "/v1/geocode" in r.full_url]
+
+    def test_name_variants_start_with_the_given_name(self):
+        self.assertEqual(tp._name_variants("Sofya"), ["Sofya", "Sofia", "Sofija"])
+        self.assertEqual(tp._name_variants("sofia"), ["sofia", "Sofya", "Sofija"])
+        self.assertEqual(tp._name_variants("Zzyzx Stop"), ["Zzyzx Stop"])
+
+    def test_the_turkish_name_finds_the_station_through_the_english_one(self):
+        place = self.provider._resolve_place("Sofya", None)
+        self.assertEqual((place.lat, place.lon, place.tz), (*self.SOFIA_STATION, "Europe/Sofia"))
+        self.assertEqual(self._geocoded(), ["Sofya", "Sofia"])  # stops at the first spelling with a station
+
+    def test_the_anchor_is_cached_under_the_name_that_was_asked(self):
+        self.provider._resolve_place("Sofya", None)
+        self.provider._resolve_place("Sofya", None)
+        self.assertEqual(self._geocoded(), ["Sofya", "Sofia"])
+
+    def test_no_spelling_with_a_station_falls_back_to_the_city_centre(self):
+        self.known = {}
+        place = self.provider._resolve_place("Sofya", None)
+        self.assertEqual((round(place.lat, 2), round(place.lon, 2)), (42.70, 23.32))
+        self.assertEqual(self._geocoded(), ["Sofya", "Sofia", "Sofija"])
+
+
 class TimeConversionTests(unittest.TestCase):
     """UTC instants to local clock times, zone by zone, DST switch included."""
 

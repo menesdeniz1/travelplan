@@ -125,7 +125,7 @@ Sonuç: plan ucu v6'ya geçti; canlı karşılaştırmada v1 `maxTransfers=1` il
 
 ### F2-6 MOTIS deneme kurulumu (ilk adım tamamlandı, 5 Aralık 2026)
 
-Durum: Türkiye için kuruldu ve ölçüldü ([MOTIS_KURULUM.md](MOTIS_KURULUM.md)): içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB; TravelPlan yerel sunucudan TCDD seferlerini aldı. Kalan: Bulgaristan ve Yunanistan, çok ülkeli harita birleştirme, hedef bölgenin tamamı, besleme lisans izinleri.
+Durum: Türkiye için kuruldu ve ölçüldü ([MOTIS_KURULUM.md](MOTIS_KURULUM.md)): içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB; TravelPlan yerel sunucudan TCDD seferlerini aldı. Bulgaristan ve Yunanistan da ayrı ayrı kuruldu ve ölçüldü; deneme sağlayıcıda iki açık buldu (otogar çapası, Türkçe şehir adları), ikisi de düzeltildi. Kalan: çok ülkeli harita birleştirme (WSL/Docker gerekir), hedef bölgenin tamamı, besleme lisans izinleri.
 
 - **Ön koşul:** F2-1. F2-2…F2-5 ile paralel yürür (dosya çakışması yok).
 - **İçerik:** `docs/MOTIS_KURULUM.md` + `scripts/motis/` (besleme listesi, indirme ve `motis config/import/server` adımları). Önce küçük bölge (Türkiye + Yunanistan + Bulgaristan), sonra hedef bölgenin tamamı. Ölçülecek: içe aktarma süresi, RAM tepe değeri, disk, `/plan` yanıt süresi. Her besleme için lisans ve ticari kullanım izni tabloya işlenir (ŽFBiH NC, BusOne ve Avusturya koşulları bilinen engel adayları).
