@@ -4,6 +4,7 @@ Sunucuyu çalıştırmak ve bilgisayar açılınca otomatik başlatmak için yar
 
 - Windows: `run_server.bat`, `autostart_windows.ps1` (aşağıda).
 - macOS: `macos/` klasörü, sona bakın: [macOS](#macos).
+- Kendi MOTIS sunucunuz (kara yolu tarifeleri için, isteğe bağlı): `motis/motis_setup.py`; anlatım `docs/MOTIS_KURULUM.md`.
 
 ## .env: ayarlar ve Telegram
 

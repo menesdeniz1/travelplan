@@ -1,0 +1,43 @@
+{
+ "_note": "Feed URLs are taken from the Transitous feed list (github.com/public-transport/transitous, feeds/<country>.json). Only long-distance rail and coach feeds are listed: TravelPlan asks for RAIL,BUS,COACH journeys of 30 km and more, city networks add import cost and nothing else. Licences as stated there; a blank licence means none is stated. MOTIS takes one OSM file, so a region spanning several Geofabrik extracts needs them merged first (osmium merge).",
+ "regions": {
+  "tr": {
+   "osm": "https://download.geofabrik.de/europe/turkey-latest.osm.pbf",
+   "num_days": 180,
+   "feeds": {
+    "tcdd": {
+     "url": "https://github.com/yasinkaraaslan/tcdd-gtfs/raw/main/output/tcdd.zip",
+     "what": "TCDD trains (community-built feed)",
+     "licence": "MIT"
+    },
+    "flixbustr": {
+     "url": "http://gtfs.gis.flix.tech/gtfs_generic_turkey.zip",
+     "what": "FlixBus Turkey (operator's own feed)",
+     "licence": ""
+    }
+   }
+  },
+  "bg": {
+   "osm": "https://download.geofabrik.de/europe/bulgaria-latest.osm.pbf",
+   "num_days": 180,
+   "feeds": {
+    "bdz": {
+     "url": "https://gtfs.livetransport.eu/gtfs/bdz.zip",
+     "what": "BDZ trains (community-built feed)",
+     "licence": "CC-BY-4.0"
+    }
+   }
+  },
+  "gr": {
+   "osm": "https://download.geofabrik.de/europe/greece-latest.osm.pbf",
+   "num_days": 180,
+   "feeds": {
+    "hellenictrain": {
+     "url": "https://jbb.ghsq.de/gtfs/gr-hellenic-train.gtfs.zip",
+     "what": "Hellenic Train (community re-host)",
+     "licence": ""
+    }
+   }
+  }
+ }
+}

@@ -179,7 +179,7 @@ Sahibin yapması gerekenler:
 2. Travelpayouts Data API: `prices_for_dates` tam yanıt şeması (varış saati, süre, `link`), TRY desteği, `grouped_prices`'ın güncel durumu (sayfa içinde çelişkili), "Book düğmesi / kullanıcı başlatmalı" kurallarının Data API'ye uygulanıp uygulanmadığı, açık ücretsizlik ifadesi.
 3. Duffel: dilim alan adları, bagaj/koşul alanları, Wizz Air ve AJet kapsamı, rezervasyonsuz ("yalnız fiyat gösterme") kullanımın sözleşmeye açıkça uygun olup olmadığı, canlı moda geçiş şartları, ödeme ücretleri.
 4. Kiwi Tequila davet politikasının başlangıç tarihi (sayfa yaşı ≈ 2022 gösteriyor, okunamadı).
-5. MOTIS'in bölgesel (Türkiye + Balkanlar + Orta Avrupa + İtalya) kurulum için RAM/disk ihtiyacı: belgelerde sayı yok; deneme kurulumuyla ölçülmeli.
+5. MOTIS'in bölgesel (Türkiye + Balkanlar + Orta Avrupa + İtalya) kurulum için RAM/disk ihtiyacı: belgelerde sayı yok. **Kısmen ölçüldü (5 Aralık 2026):** yalnız Türkiye için içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB (`docs/MOTIS_KURULUM.md`); bölgenin tamamı hâlâ ölçülmedi.
 6. TCDD, Hellenic Train, BDZ, Srbijavoz, MÁV beslemelerinin operatörün resmî yayını mı yoksa topluluk dönüşümü mü olduğu ve lisansları; Türkiye yerli otobüs firmaları, KTEL ve Bulgar şehirlerarası otobüsleri için hiç besleme bulunamadı.
 7. ~~`TransitousProvider`'ın `/api/v1/plan` + `maxTransfers` kullanımı tek aktarmalı yolculukları kaçırıyor mu.~~ **Doğrulandı (5 Aralık 2026, canlı):** evet; v1 `maxTransfers=1` yalnız aktarmasız, `0` hiç sonuç döndürmüyor. Sağlayıcı `/api/v6/plan`'a geçirildi.
 8. Arayüzde Transitous atıf bağlantısı var mı (bu görevde incelenmedi).
