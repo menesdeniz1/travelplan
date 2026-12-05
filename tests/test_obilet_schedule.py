@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from travel_engine.airports import AirportDB
-from travel_engine.providers import obilet_schedule
+from travel_engine.providers import obilet_fares, obilet_schedule
 from travel_engine.providers.obilet_fares import MIN_INTERVAL_SECS, _Shared
 from travel_engine.providers.obilet_schedule import (
     ObiletScheduleProvider,
@@ -268,6 +268,31 @@ class TestObiletSchedule(unittest.TestCase):
                 break
 
         self.assertTrue(chain_found, "Prag -> Atina -> Dedeağaç uçuşu + Dedeağaç -> İstanbul otobüsü zinciri bulunmalı")
+
+
+class SharedStateResetTests(unittest.TestCase):
+    """obilet_schedule imports _SHARED by name, so a reset must keep the same object for both providers."""
+
+    def setUp(self):
+        obilet_fares.ObiletFromPrices.reset_shared_state()
+        self.addCleanup(obilet_fares.ObiletFromPrices.reset_shared_state)
+
+    def test_both_modules_see_the_same_state_after_a_reset(self):
+        before = obilet_fares._SHARED
+        obilet_fares.ObiletFromPrices.reset_shared_state()
+        self.assertIs(obilet_fares._SHARED, before)
+        self.assertIs(obilet_schedule._SHARED, obilet_fares._SHARED)
+
+    def test_a_reset_forgets_pacing_cache_and_health_but_keeps_the_lock(self):
+        shared = obilet_fares._SHARED
+        lock = shared.lock
+        obilet_schedule.ObiletScheduleProvider(fetch_html=lambda url: "", min_interval_secs=5)._reserve_fetch_slot()
+        shared.cache["u"] = (0.0, {})
+        shared.last_error, shared.last_status, shared.consecutive_failures = "boom", "http_error", 3
+        obilet_fares.ObiletFromPrices.reset_shared_state()
+        self.assertIs(shared.lock, lock)
+        self.assertEqual((shared.next_fetch_at, shared.requests, shared.cache), (0.0, 0, {}))
+        self.assertEqual((shared.last_error, shared.last_status, shared.consecutive_failures), (None, None, 0))
 
 
 if __name__ == "__main__":
