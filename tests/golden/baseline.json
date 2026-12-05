@@ -1,57 +1,91 @@
 {
-  "score": 0.75,
+  "score": 1.0,
+  "cheapest_score": 0.75,
   "total_misses": 490,
   "scenarios": {
     "ath_prg": {
-      "best_known": 2782.41,
-      "budget_20_best": 2782.41,
+      "top_b40": 2775.04,
+      "top_b20": 2775.04,
       "hit": true,
+      "cheapest_b40": 2775.04,
+      "cheapest_b20": 2775.04,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 110
     },
     "ist_prg": {
-      "best_known": 5181.79,
-      "budget_20_best": 5181.79,
+      "top_b40": 5176.66,
+      "top_b20": 5176.66,
       "hit": true,
+      "cheapest_b40": 5176.66,
+      "cheapest_b20": 5176.66,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 57
     },
     "prg_ist_via": {
-      "best_known": 10860.25,
-      "budget_20_best": 10860.25,
+      "top_b40": 10856.41,
+      "top_b20": 10856.41,
       "hit": true,
+      "cheapest_b40": 10856.41,
+      "cheapest_b20": 10856.41,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 294
     },
     "lon_vie": {
-      "best_known": 4875.31,
-      "budget_20_best": 5090.31,
-      "hit": false,
+      "top_b40": 5074.6,
+      "top_b20": 5074.6,
+      "hit": true,
+      "cheapest_b40": 4859.6,
+      "cheapest_b20": 5074.6,
+      "cheapest_hit": false,
+      "cheapest_gap_pct": 4.42,
       "misses": 29
     }
   },
-  "score_with_memory": 0.75,
+  "score_with_memory": 1.0,
+  "cheapest_score_with_memory": 1.0,
   "total_misses_with_memory": 490,
   "scenarios_with_memory": {
     "ath_prg": {
-      "best_known": 2782.41,
-      "budget_20_best": 2782.41,
+      "top_b40": 2775.04,
+      "top_b20": 2775.04,
       "hit": true,
+      "cheapest_b40": 2775.04,
+      "cheapest_b20": 2775.04,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 110
     },
     "ist_prg": {
-      "best_known": 5181.79,
-      "budget_20_best": 5181.79,
+      "top_b40": 5176.66,
+      "top_b20": 5176.66,
       "hit": true,
+      "cheapest_b40": 5176.66,
+      "cheapest_b20": 5176.66,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 57
     },
     "prg_ist_via": {
-      "best_known": 10860.25,
-      "budget_20_best": 10860.25,
+      "top_b40": 10856.41,
+      "top_b20": 10856.41,
       "hit": true,
+      "cheapest_b40": 10856.41,
+      "cheapest_b20": 10856.41,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 294
     },
     "lon_vie": {
-      "best_known": 4875.31,
-      "budget_20_best": 5090.31,
-      "hit": false,
+      "top_b40": 5074.6,
+      "top_b20": 5074.6,
+      "hit": true,
+      "cheapest_b40": 4859.6,
+      "cheapest_b20": 4859.6,
+      "cheapest_hit": true,
+      "cheapest_gap_pct": 0.0,
       "misses": 29
     }
   }
