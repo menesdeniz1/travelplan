@@ -203,6 +203,10 @@ def _http_get(url: str) -> str:
 class _Shared:
     def __init__(self) -> None:
         self.lock = threading.Lock()
+        self.clear()
+
+    def clear(self) -> None:
+        """Forget pacing, cache and health; the caller holds ``self.lock`` (or nobody else can see it yet)."""
         self.next_fetch_at = 0.0
         self.cache: Dict[str, tuple] = {}
         self.requests = 0
@@ -241,9 +245,13 @@ class ObiletFromPrices:
 
     @staticmethod
     def reset_shared_state() -> None:
-        """Forget pacing, cache and health of this process (tests)."""
-        global _SHARED
-        _SHARED = _Shared()
+        """Forget pacing, cache and health of this process (tests).
+
+        Cleared in place: obilet_schedule imported ``_SHARED`` by name, so a new object would split the two
+        providers' pacing and health.
+        """
+        with _SHARED.lock:
+            _SHARED.clear()
 
     def from_prices(self, from_place: str, to_place: str) -> Dict[str, float]:
         """{normalised operator: lowest fare in TRY}, or {} when the route is unmapped, unknown or failed."""

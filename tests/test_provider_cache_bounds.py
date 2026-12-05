@@ -101,6 +101,87 @@ class TrenitaliaSearchCacheTests(unittest.TestCase):
         self.assertEqual(self.provider._request.call_count, 10)
 
 
+class FlixBusCityCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = flixbus_provider.FlixBusProvider(min_interval_secs=0)
+        get = mock.patch.object(self.provider, "_get_json",
+                                side_effect=lambda url: [{"is_flixbus_city": True, "id": url, "name": "Town"}])
+        get.start()
+        self.addCleanup(get.stop)
+        pick = mock.patch.object(flixbus_provider, "_pick_cities", side_effect=lambda cities, qkey, airport: cities)
+        pick.start()
+        self.addCleanup(pick.stop)
+
+    def resolve(self, i):
+        return self.provider._resolve_cities(f"Town {i}")
+
+    def test_many_cities_stay_within_the_limit(self):
+        for i in range(MANY):
+            last = self.resolve(i)
+        self.assertLessEqual(len(self.provider._city_cache), flixbus_provider.MAX_CITY_CACHE_ENTRIES)
+        self.assertEqual(self.resolve(MANY - 1), last)
+        self.assertEqual(self.provider._get_json.call_count, MANY)  # the last city was answered from memory
+
+    def test_below_the_limit_every_city_is_kept(self):
+        first = [self.resolve(i) for i in range(10)]
+        self.assertEqual(len(self.provider._city_cache), 10)
+        self.assertEqual([self.resolve(i) for i in range(10)], first)
+        self.assertEqual(self.provider._get_json.call_count, 10)
+
+
+class TrenitaliaLocationCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = trenitalia_provider.TrenitaliaProvider(min_interval_secs=0)
+        request = mock.patch.object(self.provider, "_request", return_value={})
+        request.start()
+        self.addCleanup(request.stop)
+        parse = mock.patch.object(trenitalia_provider, "_parse_locations",
+                                  side_effect=lambda payload: [(self.provider._request.call_count, "Station")])
+        parse.start()
+        self.addCleanup(parse.stop)
+
+    def candidates(self, i):
+        return self.provider._location_candidates(f"Town {i}", f"town {i}")
+
+    def test_many_locations_stay_within_the_limit(self):
+        for i in range(MANY):
+            last = self.candidates(i)
+        self.assertLessEqual(len(self.provider._location_cache), trenitalia_provider.MAX_LOCATION_CACHE_ENTRIES)
+        self.assertEqual(self.candidates(MANY - 1), last)
+        self.assertEqual(self.provider._request.call_count, MANY)
+
+    def test_below_the_limit_every_location_is_kept(self):
+        first = [self.candidates(i) for i in range(10)]
+        self.assertEqual(len(self.provider._location_cache), 10)
+        self.assertEqual([self.candidates(i) for i in range(10)], first)
+        self.assertEqual(self.provider._request.call_count, 10)
+
+
+class TrenitaliaCanResolveCacheTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = trenitalia_provider.TrenitaliaProvider(min_interval_secs=0)
+        # Even towns resolve, odd ones do not: the answers differ, so a read shows which write it came from.
+        resolve = mock.patch.object(self.provider, "_resolve_station",
+                                    side_effect=lambda place: (1, place) if int(place.split()[-1]) % 2 == 0 else None)
+        resolve.start()
+        self.addCleanup(resolve.stop)
+
+    def test_many_answers_stay_within_the_limit(self):
+        for i in range(MANY):
+            self.assertEqual(self.provider.can_resolve(f"Town {i}"), i % 2 == 0)
+        self.assertLessEqual(len(self.provider._can_resolve_cache), trenitalia_provider.MAX_LOCATION_CACHE_ENTRIES)
+        self.assertFalse(self.provider.can_resolve(f"Town {MANY - 1}"))
+        self.assertTrue(self.provider.can_resolve(f"Town {MANY - 2}"))
+        self.assertEqual(self.provider._resolve_station.call_count, MANY)  # both answered from memory
+
+    def test_below_the_limit_every_answer_is_kept(self):
+        for _ in range(2):
+            for i in range(10):
+                self.provider.can_resolve(f"Town {i}")
+        self.assertEqual(len(self.provider._can_resolve_cache), 10)
+        self.assertEqual(self.provider._resolve_station.call_count, 10)
+
+
 class LiveRailSearchCacheTests(unittest.TestCase):
     def setUp(self):
         self.provider = live_rail_provider.LiveRailProvider(eur_try_rate=40.0)
