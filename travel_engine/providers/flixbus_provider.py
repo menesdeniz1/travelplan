@@ -33,6 +33,7 @@ from typing import Dict, List, Optional, Tuple
 
 from travel_engine import fx
 from travel_engine.airports import AirportDB, provider_name
+from travel_engine.providers.bounded_cache import remember
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,8 @@ HEADERS = {
 }
 CITY_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_CACHE_TTL_SECONDS = 30 * 60
+# Searches kept in memory (_search_cache); when full the oldest goes (bounded_cache.remember).
+MAX_SEARCH_CACHE_ENTRIES = 256
 BLOCKED_STATUSES = frozenset({403, 429})
 BLOCK_COOLDOWN_SECONDS = 15 * 60
 DEFAULT_MIN_INTERVAL_SECS = 0.8
@@ -551,7 +554,7 @@ class FlixBusProvider:
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             raise self._record_failure(None, f"unexpected search response: {exc}")
         with self._lock:
-            self._search_cache[key] = (now, options)
+            remember(self._search_cache, key, (now, options), MAX_SEARCH_CACHE_ENTRIES)
         return options
 
     # -- HTTP and health -----------------------------------------------------
