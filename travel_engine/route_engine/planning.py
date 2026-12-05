@@ -680,8 +680,8 @@ class _PlanningMixin:
     def next_day_queue(self, only_keys: Optional[Set[Tuple[str, str, str]]] = None) -> List[Tuple[Any, Any, str]]:
         """Second flights of separate-ticket chains: connection airport -> destination on the next day.
 
-        Only for connection airports (hubs and every destination-side candidate that is not one of the
-        destination's own airports, LCC or not) where a flight of the depart
+        Only for connection airports (hubs and the ranked destination-side candidates, dest_side, that are not
+        the destination's own airports, LCC or not; dest_extra and dest_far are not) where a flight of the depart
         date landed, and only when arrive_by allows an arrival on the next day. The destination is searched
         by the same endpoints as the direct category, so a region (Crete: HER, CHQ) is searched by its own
         airport codes; a country destination keeps its single request.

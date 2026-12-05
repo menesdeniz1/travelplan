@@ -285,6 +285,9 @@ class _ChainsMixin:
         if not arrivals:
             self.reject("not_target", flight)
             return
+        if self.revisits_after_reflight(legs_before, flight):
+            self.count("reject_reflight_revisit")
+            return
         for node, transfer_to, new_wp, done, covers in arrivals:
             flight_leg = _Leg("flight", flight.operator, flight.frm, flight.to, flight.dep, flight.arr,
                               flight.price, False, flight.url, True, covers,
@@ -323,6 +326,26 @@ class _ChainsMixin:
                 self.reject("arrive_by", flight)
                 continue
             out.append(_State(node, arrived, legs, state.mains + 1, new_wp, done, stays))
+
+    def revisits_after_reflight(self, legs_before: Tuple[_Leg, ...], flight: _Flight) -> bool:
+        """Automatic mode: True when ``flight`` would land at an airport the chain already flew from or to, and
+        the chain flies on from a destination-side candidate's airport (the airport node arrivals adds for a
+        candidate with no stay: flight -> flight at an airport that is not a hub). Such a chain could loop
+        (BTS -> KTW -> BTS). Only those chains are cut: hub, ground and fixed-mode chains are as before."""
+        if self.via or not legs_before:
+            return False
+        flights = [leg for leg in legs_before if leg.kind == "flight"]
+        if not flights:
+            return False
+        visited = {code for leg in flights for code in (leg.frm, leg.to)}
+        if flight.to not in visited:
+            return False
+        chain = list(legs_before) + [None]
+        for prev, nxt in zip(chain, chain[1:]):
+            nxt_frm = flight.frm if nxt is None else (nxt.frm if nxt.kind == "flight" else None)
+            if prev.kind == "flight" and nxt_frm == prev.to and prev.to not in self.hubs:
+                return True
+        return False
 
     def direct_connection(self, state: _State, idx: int, code: str) -> bool:
         """True when a chain that just landed at airport ``code`` and is now in the city of waypoint ``idx``

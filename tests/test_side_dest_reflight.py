@@ -115,5 +115,47 @@ class SideDestReflightTests(unittest.TestCase):
         self.assertEqual(len(result["options"]), 2)
 
 
+class ReflightLoopTests(unittest.TestCase):
+    """max_stops 3: flying on from a candidate airport must not loop back (BTS -> KTW -> BTS). KTW is a
+    destination-side candidate too, so after BTS -> KTW the chain could fly on from KTW."""
+
+    TABLE = {
+        PRG_BTS: [flight("R", "06:00 – 07:00", 500, "PRG ➔ BTS")],
+        ("BTS", "KTW", DAY): [flight("R", "10:30 – 11:30", 100, "BTS ➔ KTW")],
+        ("KTW", "BTS", DAY): [flight("R", "15:00 – 16:00", 100, "KTW ➔ BTS")],
+        BTS_VIE_SAME_DAY: [flight("T", "20:00 – 20:40", 100, "BTS ➔ VIE")],
+    }
+    SEGMENTS = {
+        ("Bratislava", "Viyana"): [seg("Bratislava", "Wien Hbf", "18:00", 60, 200)],
+        ("Prag", "Bratislava"): [seg("Praha", "Bratislava", "01:00", 240, 200)],
+    }
+    # The options of the code before the candidate airport node (dca45b5), for max_stops 1, 2 and 3
+    BEFORE = [
+        (("train", "Praha", "Bratislava", f"{DAY}T01:00"), ("transfer", "Bratislava", "BTS", f"{DAY}T05:00"),
+         ("flight", "BTS", "VIE", f"{DAY}T20:00"), ("transfer", "VIE", "Viyana", f"{DAY}T20:40")),
+        (("transfer", "Prag", "PRG", f"{DAY}T03:30"), ("flight", "PRG", "BTS", f"{DAY}T06:00"),
+         ("transfer", "BTS", "Bratislava", f"{DAY}T07:00"), ("train", "Bratislava", "Wien Hbf", f"{DAY}T18:00")),
+        (("transfer", "Prag", "PRG", f"{DAY}T03:30"), ("flight", "PRG", "BTS", f"{DAY}T06:00"),
+         ("transfer", "BTS", "Bratislava", f"{DAY}T07:00"), ("train", "Bratislava", "Wien Hbf", f"{NEXT}T18:00")),
+    ]
+    REFLIGHT = (("transfer", "Prag", "PRG", f"{DAY}T03:30"), ("flight", "PRG", "BTS", f"{DAY}T06:00"),
+                ("flight", "BTS", "VIE", f"{DAY}T20:00"), ("transfer", "VIE", "Viyana", f"{DAY}T20:40"))
+
+    def test_no_loop_and_the_old_options_are_kept(self):
+        for max_stops in (1, 2, 3):
+            with self.subTest(max_stops=max_stops):
+                engine, _, _, _ = make_engine(self.TABLE, self.SEGMENTS)
+                result = engine.search("Prag", "Viyana", [DAY], max_stops=max_stops, flight_search_budget=200)
+                self.assertEqual(sorted(signature(o) for o in result["options"]),
+                                 sorted(self.BEFORE + [self.REFLIGHT]))
+                for option in result["options"]:
+                    legs = flight_legs(option)
+                    landed = [leg["to"] for leg in legs]
+                    self.assertEqual(len(landed), len(set(landed)), signature(option))
+                    for i, leg in enumerate(legs):
+                        # never back to an airport an earlier flight left from
+                        self.assertNotIn(leg["to"], {p["from"] for p in legs[:i + 1]}, signature(option))
+
+
 if __name__ == "__main__":
     unittest.main()
