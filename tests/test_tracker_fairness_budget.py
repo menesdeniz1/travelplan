@@ -116,6 +116,62 @@ class FairOrderTests(unittest.TestCase):
         self.assertEqual(searched_2, [missing])
 
 
+    def test_review_scenario_two_units_then_enough(self):
+        # 3 watches; scan 1 has 2 units (the third is refused), later scans have enough
+        firsts = []
+        for units in (2, 10, 10, 10, 10, 10):
+            _, searched = self.scan(units=units)
+            firsts.append(searched[0])
+        for a, b in zip(firsts, firsts[1:]):
+            self.assertNotEqual(a, b, firsts)
+        self.assertEqual(firsts[:4], ["BER", "VIE", "PRG", "BER"])
+
+
+class FairOrderModelTests(unittest.TestCase):
+    """Every quota pattern over several full scans, 2-5 watches, on the queue of a DaemonTracker."""
+
+    @staticmethod
+    def daemon():
+        return DaemonTracker(tracker=mock.Mock(), notifier=QuietNotifier(), provider=UnitFlights(),
+                             rail_provider=mock.Mock())
+
+    def run_pattern(self, daemon, watches, pattern):
+        firsts, checked_per_scan = [], []
+        for units in pattern:
+            order = daemon._fair_order(watches)
+            checked = [w.id for w in order[:units]]
+            daemon._update_scan_queue([w.id for w in order], checked, order[0].id)
+            firsts.append(order[0].id)
+            checked_per_scan.append(set(checked))
+        return firsts, checked_per_scan
+
+    def test_first_never_repeats_and_nobody_starves(self):
+        import itertools
+        from types import SimpleNamespace
+        for count in range(2, 6):
+            watches = [SimpleNamespace(id=f"w{i}") for i in range(count)]
+            scans = count + 1
+            choices = sorted({0, 1, 2, count - 1, count})
+            for pattern in itertools.product(choices, repeat=scans):
+                firsts, checked = self.run_pattern(self.daemon(), watches, pattern)
+                for a, b in zip(firsts, firsts[1:]):
+                    self.assertNotEqual(a, b, (count, pattern, firsts))
+                # Any `count` consecutive scans with at least one unit each reach every watch
+                for start in range(scans - count + 1):
+                    window = pattern[start:start + count]
+                    if min(window) >= 1:
+                        reached = set().union(*checked[start:start + count])
+                        self.assertEqual(reached, {w.id for w in watches}, (count, pattern))
+
+    def test_new_watches_come_first_and_deleted_ones_drop_out(self):
+        from types import SimpleNamespace
+        daemon = self.daemon()
+        a, b, c = (SimpleNamespace(id=x) for x in "abc")
+        self.run_pattern(daemon, [a, b], [2])
+        self.assertEqual([w.id for w in daemon._fair_order([a, b, c])][0], "c")
+        self.assertEqual([w.id for w in daemon._fair_order([b])], ["b"])
+
+
 # -- (b) counters refilled from the search log ------------------------------------------------------------
 
 NOW = datetime(2026, 11, 20, 14, 30, tzinfo=timezone.utc)
@@ -272,6 +328,55 @@ class SlotTimeoutRefundTests(unittest.TestCase):
         stats = self.governor.stats()
         self.assertEqual((stats["hourly_count"], stats["daily_count"], stats["hourly_by_kind"][PRIORITY_WATCH]),
                          (0, 0, 0))
+
+
+class RefundWindowTests(unittest.TestCase):
+    """A unit given back after its hour or day ended does not lower the new window's count."""
+
+    def make(self, start):
+        self.now = start.timestamp()
+        return GoogleBudgetGovernor(hourly_limit=60, daily_limit=300, clock=lambda: self.now)
+
+    def test_refund_in_the_same_windows_takes_the_unit_back(self):
+        governor = self.make(datetime(2026, 11, 20, 10, 15, tzinfo=timezone.utc))
+        taken = governor.take_at(PRIORITY_WATCH)
+        self.assertIsNotNone(taken)
+        governor.refund(PRIORITY_WATCH, taken_at=taken)
+        stats = governor.stats()
+        self.assertEqual((stats["hourly_count"], stats["daily_count"]), (0, 0))
+        self.assertEqual(stats["hourly_by_kind"][PRIORITY_WATCH], 0)
+
+    def test_hour_boundary(self):
+        governor = self.make(datetime(2026, 11, 20, 10, 59, 59, tzinfo=timezone.utc))
+        taken = governor.take_at(PRIORITY_WATCH)
+        self.now = datetime(2026, 11, 20, 11, 0, 1, tzinfo=timezone.utc).timestamp()
+        self.assertIsNotNone(governor.take_at(PRIORITY_INTERACTIVE))  # another search, new hour
+        governor.refund(PRIORITY_WATCH, taken_at=taken)
+        stats = governor.stats()
+        self.assertEqual(stats["hourly_count"], 1, "the new hour keeps the other search's unit")
+        self.assertEqual(stats["hourly_by_kind"][PRIORITY_INTERACTIVE], 1)
+        self.assertEqual(stats["hourly_by_kind"][PRIORITY_WATCH], 0)
+        self.assertEqual(stats["daily_count"], 1, "same day: the unit leaves the day count")
+        self.assertEqual(stats["daily_by_kind"][PRIORITY_WATCH], 0)
+        self.assertEqual(stats["daily_by_kind"][PRIORITY_INTERACTIVE], 1)
+
+    def test_day_boundary(self):
+        governor = self.make(datetime(2026, 11, 20, 23, 59, 59, tzinfo=timezone.utc))
+        taken = governor.take_at(PRIORITY_WATCH)
+        self.now = datetime(2026, 11, 21, 0, 0, 1, tzinfo=timezone.utc).timestamp()
+        self.assertIsNotNone(governor.take_at(PRIORITY_WATCH))
+        governor.refund(PRIORITY_WATCH, taken_at=taken)
+        stats = governor.stats()
+        self.assertEqual((stats["hourly_count"], stats["daily_count"]), (1, 1))
+        self.assertEqual(stats["hourly_by_kind"][PRIORITY_WATCH], 1)
+        self.assertEqual(stats["daily_by_kind"][PRIORITY_WATCH], 1)
+        self.assertEqual(stats["total_refunded"], 1)
+
+    def test_refused_take_at_is_none_and_take_still_returns_bools(self):
+        governor = GoogleBudgetGovernor(hourly_limit=1, daily_limit=10, clock=lambda: 0.0)
+        self.assertEqual(governor.take_at(PRIORITY_INTERACTIVE), 0.0, "time 0 is a grant, not a refusal")
+        self.assertIsNone(governor.take_at(PRIORITY_INTERACTIVE))
+        self.assertIs(governor.take(PRIORITY_INTERACTIVE), False)
 
 
 class CacheFilledDuringSlotWaitTests(unittest.TestCase):

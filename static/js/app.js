@@ -418,6 +418,9 @@
       if (mmData && mmData.busyMessage) {
         sec.style.display = 'block';
         if (pill) pill.style.display = 'none';
+        // No routes: hide the map box (an earlier search's map must not show); renderMultiModalMap shows it again
+        const mapBox = document.getElementById('multimodalMapContainer');
+        if (mapBox) mapBox.style.display = 'none';
         list.innerHTML = `<div class="tp-error">${escapeHtml(mmData.busyMessage)}</div>`;
         return;
       }

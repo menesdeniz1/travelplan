@@ -13,7 +13,12 @@ from unittest import mock
 import server_v2
 from server_v2 import TravelPlanAPIHandler
 from tests.test_best_first import DAY
-from travel_engine.google_budget import PRIORITY_INTERACTIVE
+from travel_engine.google_budget import (
+    PRIORITY_INTERACTIVE,
+    PRIORITY_WATCH,
+    _current_priority,
+    set_current_priority,
+)
 from travel_engine.providers import google_flights_provider as gfp
 from travel_engine.providers.google_flights_provider import GoogleFlightsProvider
 
@@ -35,20 +40,23 @@ class CountingBudget:
     """Stands in for GoogleBudgetGovernor: grants every page and counts the units taken."""
 
     def __init__(self, refuse=False, hold_first=None):
-        self.refuse = refuse
+        self.refuse = refuse  # True: refuse every page; a set of priorities: refuse those only
         self.hold_first = hold_first  # an Event the first take() waits for (keeps a refusal "in flight")
         self.asked = 0
         self.granted = 0
         self.refunded = 0
+        self.first_taking = threading.Event()  # set when the first take() starts (its caller leads)
         self._lock = threading.Lock()
 
     def take(self, kind=None):
         with self._lock:
             self.asked += 1
             first = self.asked == 1
+        if first:
+            self.first_taking.set()
         if first and self.hold_first is not None:
             self.hold_first.wait(WAIT)
-        if self.refuse:
+        if self.refuse is True or (isinstance(self.refuse, (set, frozenset)) and kind in self.refuse):
             return False
         with self._lock:
             self.granted += 1
@@ -115,14 +123,18 @@ class DedupeBase(unittest.TestCase):
         return provider.search_flights(origin="IST", destination="BER", departure_date=day,
                                        return_date=None, trip_type="oneway")
 
-    def run_in_thread(self, provider, day=DAY):
+    def run_in_thread(self, provider, day=DAY, priority=None):
         box = {}
 
         def target():
+            token = set_current_priority(priority) if priority else None
             try:
                 box["result"] = self.search(provider, day)
             except BaseException as exc:  # noqa: BLE001 - the test inspects it
                 box["error"] = exc
+            finally:
+                if token is not None:
+                    _current_priority.reset(token)
 
         thread = threading.Thread(target=target, daemon=True)
         thread.start()
@@ -208,6 +220,24 @@ class IdenticalSearchTests(DedupeBase):
         self.assertEqual(len(self.scrapes), 2)
 
 
+    def test_waiter_gives_up_after_the_wait_limit_without_loading_a_page(self):
+        leader_provider, waiter_provider = self.make_provider(), self.make_provider()
+        leader, leader_box = self.run_in_thread(leader_provider)
+        self.assertTrue(self.started.wait(WAIT))
+        with mock.patch.object(gfp, "IN_FLIGHT_WAIT_SECS", 0.0):  # the wait limit is already over
+            result = self.search(waiter_provider)
+        self.assertEqual(result, [])
+        self.assertEqual(waiter_provider.last_search_status["status"], "error")
+        self.assertTrue(waiter_provider.last_search_status["detail"].startswith("busy"))
+        self.assertEqual(len(self.scrapes), 1, "the waiter loaded no page")
+        self.assertEqual(self.budget.asked, 1, "the waiter took no quota unit")
+        self.release.set()
+        leader.join(WAIT)
+        self.assertFalse(leader.is_alive())
+        self.assertEqual(len(leader_box["result"]), 1)
+        self.assertEqual(gfp._in_flight_count(), 0)
+
+
 class QuotaRefusalTests(DedupeBase):
     """A quota refusal is not shared: each waiter asks the quota itself, under its own priority."""
 
@@ -232,6 +262,48 @@ class QuotaRefusalTests(DedupeBase):
         self.assertEqual(stats["budget_refused_by_priority"], {PRIORITY_INTERACTIVE: 3})
         for provider in providers:
             self.assertEqual(provider.last_search_status["status"], "budget_exhausted")
+
+
+    def test_leader_and_waiter_of_different_priorities_are_each_counted_under_their_own(self):
+        leader_provider, waiter_provider = self.make_provider(), self.make_provider()
+        leader, _ = self.run_in_thread(leader_provider, priority=PRIORITY_WATCH)
+        self.assertTrue(self.budget.first_taking.wait(WAIT))  # the watch caller leads
+        waiter, _ = self.run_in_thread(waiter_provider, priority=PRIORITY_INTERACTIVE)
+        self.wait_for_waiters(1)
+        self.hold.set()
+        for thread in (leader, waiter):
+            thread.join(WAIT)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(self.scrapes, [])
+        self.assertEqual(GoogleFlightsProvider.stats()["budget_refused_by_priority"],
+                         {PRIORITY_WATCH: 1, PRIORITY_INTERACTIVE: 1})
+
+
+class PriorityRefusalTests(DedupeBase):
+    """The quota refuses the background leader; the interactive waiter is allowed and loads the page."""
+
+    def setUp(self):
+        self.hold = threading.Event()
+        self.budget_kwargs = {"refuse": {PRIORITY_WATCH}, "hold_first": self.hold}
+        super().setUp()
+        self.release.set()
+
+    def test_waiter_of_an_allowed_priority_searches_itself(self):
+        leader_provider, waiter_provider = self.make_provider(), self.make_provider()
+        leader, leader_box = self.run_in_thread(leader_provider, priority=PRIORITY_WATCH)
+        self.assertTrue(self.budget.first_taking.wait(WAIT))  # the watch caller leads
+        waiter, waiter_box = self.run_in_thread(waiter_provider, priority=PRIORITY_INTERACTIVE)
+        self.wait_for_waiters(1)
+        self.hold.set()
+        for thread in (leader, waiter):
+            thread.join(WAIT)
+            self.assertFalse(thread.is_alive())
+        self.assertEqual(leader_box["result"], [])
+        self.assertEqual(leader_provider.last_search_status["status"], "budget_exhausted")
+        self.assertEqual(len(waiter_box["result"]), 1)
+        self.assertEqual(waiter_provider.last_search_status["status"], "ok")
+        self.assertEqual(len(self.scrapes), 1)
+        self.assertEqual(GoogleFlightsProvider.stats()["budget_refused_by_priority"], {PRIORITY_WATCH: 1})
 
 
 # -- /api/trip-search: one search at a time --------------------------------------------------------------

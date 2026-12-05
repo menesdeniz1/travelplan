@@ -133,6 +133,14 @@ class GoogleBudgetGovernor:
 
         Returns True if granted, False if refused.
         """
+        return self.take_at(kind) is not None
+
+    def take_at(self, kind: Optional[str] = None) -> Optional[float]:
+        """take(), but a granted unit returns the clock time it was counted at (None: refused).
+
+        Give that time to refund(taken_at=...) so the unit is given back only to the windows it was
+        counted in.
+        """
         priority = kind or get_current_priority()
         if priority not in PRIORITY_CLASSES:
             priority = PRIORITY_INTERACTIVE
@@ -155,7 +163,7 @@ class GoogleBudgetGovernor:
                         bg_hourly,
                         self.background_hourly_limit,
                     )
-                    return False
+                    return None
 
                 if bg_daily >= self.background_daily_limit:
                     self._refused_by_kind[priority] += 1
@@ -166,7 +174,7 @@ class GoogleBudgetGovernor:
                         bg_daily,
                         self.background_daily_limit,
                     )
-                    return False
+                    return None
 
             # Check overall caps
             if self._hourly_count >= self.hourly_limit:
@@ -178,7 +186,7 @@ class GoogleBudgetGovernor:
                     self._hourly_count,
                     self.hourly_limit,
                 )
-                return False
+                return None
 
             if self._daily_count >= self.daily_limit:
                 self._refused_by_kind[priority] += 1
@@ -189,7 +197,7 @@ class GoogleBudgetGovernor:
                     self._daily_count,
                     self.daily_limit,
                 )
-                return False
+                return None
 
             # Request granted
             self._hourly_count += 1
@@ -197,13 +205,17 @@ class GoogleBudgetGovernor:
             self._hourly_by_kind[priority] = self._hourly_by_kind.get(priority, 0) + 1
             self._daily_by_kind[priority] = self._daily_by_kind.get(priority, 0) + 1
             self._total_granted += 1
-            return True
+            return now
 
-    def refund(self, kind: Optional[str] = None) -> None:
+    def refund(self, kind: Optional[str] = None, taken_at: Optional[float] = None) -> None:
         """Give back one unit `take(kind)` granted but no page used (the search found no browser slot).
 
-        Counters never go below 0: a unit taken before an hourly or daily window reset is already gone
-        from that window's count. Refusal counters are not touched (the unit was granted, not refused).
+        With `taken_at` (the time take_at() returned) the unit leaves the hourly counters only while the
+        hour it was taken in is still the current one, and the daily counters only while its day is: a
+        unit of a window that has already been reset is gone from that window, and the new window's count
+        belongs to other searches. The hourly and daily windows are judged apart, totals and per-priority
+        counters alike. Without `taken_at` the current windows are used. Counters never go below 0;
+        refusal counters are not touched (the unit was granted, not refused).
         """
         priority = kind or get_current_priority()
         if priority not in PRIORITY_CLASSES:
@@ -211,10 +223,17 @@ class GoogleBudgetGovernor:
         now = self.clock()
         with self._lock:
             self._refresh_windows_locked(now)
-            self._hourly_count = max(0, self._hourly_count - 1)
-            self._daily_count = max(0, self._daily_count - 1)
-            self._hourly_by_kind[priority] = max(0, self._hourly_by_kind.get(priority, 0) - 1)
-            self._daily_by_kind[priority] = max(0, self._daily_by_kind.get(priority, 0) - 1)
+            same_hour = same_day = True
+            if taken_at is not None:
+                same_hour = int(taken_at // 3600) == self._current_hour
+                same_day = (datetime.fromtimestamp(taken_at, tz=timezone.utc).strftime("%Y-%m-%d")
+                            == self._current_day)
+            if same_hour:
+                self._hourly_count = max(0, self._hourly_count - 1)
+                self._hourly_by_kind[priority] = max(0, self._hourly_by_kind.get(priority, 0) - 1)
+            if same_day:
+                self._daily_count = max(0, self._daily_count - 1)
+                self._daily_by_kind[priority] = max(0, self._daily_by_kind.get(priority, 0) - 1)
             self._total_granted = max(0, self._total_granted - 1)
             self._total_refunded += 1
 
@@ -222,10 +241,13 @@ class GoogleBudgetGovernor:
         """Fill the hourly and daily counters with the pages the search log saw in the current windows.
 
         Counters live in memory, so a restart would otherwise give a fresh hour and day of quota. The
-        windows are the governor's own (the current clock hour and UTC day), so the counters hold what they
-        would have held without the restart. The log has no priority per page, so the pages go to the totals
-        only (they count against every class's total cap, not against the background share). A counter
-        is never lowered. Returns False and changes nothing when the log is missing or cannot be read.
+        windows are the governor's own (the current clock hour and UTC day). The log holds only Google
+        Flights searches (SearchLog.google_flight_pages_since), one row per search: Google Maps Transit and
+        Google Hotels pages and error-page reloads also take units but are not in it, so the filled counters
+        are a lower bound and can stay below what they would have held without the restart. The log has no
+        priority per page, so the pages go to the totals only (they count against every class's total cap,
+        not against the background share). A counter is never lowered. Returns False and changes nothing
+        when the log is missing or cannot be read.
         """
         reader = getattr(search_log, "google_flight_pages_since", None)
         if search_log is None or not callable(reader):

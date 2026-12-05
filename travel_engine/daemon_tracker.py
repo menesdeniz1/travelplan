@@ -413,10 +413,8 @@ class DaemonTracker:
         now_fn: Optional[Callable[[], datetime]] = None,
     ):
         self._now = now_fn or datetime.now
-        # Scan order of scan_all_watches (_fair_order), in memory only: the number of full scans so far and,
-        # per watch id, the full scan of its last scan not refused by the Google quota.
-        self._full_scans = 0
-        self._checked_in_scan: Dict[str, int] = {}
+        # Scan order of scan_all_watches (_fair_order / _update_scan_queue): watch ids, in memory only.
+        self._scan_queue: List[str] = []
         self.tracker =tracker or PriceTracker(storage_path=os.path.join(BASE_DIR, "watches.json"))
         self.notifier = notifier or AlertNotifier()
         # Pass the server's provider in to share its flight cache.
@@ -1065,30 +1063,36 @@ class DaemonTracker:
             kwargs["option_kind"] = kind
         return kwargs
 
-    def _mark_checked(self, watch: TripWatch) -> None:
-        """Remember that `watch` was scanned in the current full scan (a quota-refused scan does not count)."""
-        self._checked_in_scan[watch.id] = self._full_scans
-
     def _fair_order(self, watches: List[TripWatch]) -> List[TripWatch]:
         """The order of one full scan, so a Google quota that runs out mid-scan starves no watch.
 
-        Watches whose last real scan is oldest come first: the full scan number of a watch's last scan the
-        quota did not refuse (0: none in this process). Among equals the stored order is rotated by one
-        place per full scan, so the first watch changes from one full scan to the next. Only the scan order
-        changes: the stored watches, their ids and their order are untouched. In memory only: after a
-        restart every watch is equal again and the first full scan starts with the first stored watch.
+        The order is a queue kept between full scans (_update_scan_queue): watches this process has not
+        seen yet come first (in stored order), then the queue. Only the scan order changes: the stored
+        watches, their ids and their order are untouched. In memory only: after a restart the first full
+        scan follows the stored order.
         """
-        self._full_scans += 1
-        count = len(watches)
-        if count < 2:
-            return list(watches)
-        shift = (self._full_scans - 1) % count
-        keyed = [
-            (self._checked_in_scan.get(watch.id, 0), (index - shift) % count, watch)
-            for index, watch in enumerate(watches)
-        ]
-        keyed.sort(key=lambda item: (item[0], item[1]))
-        return [watch for _, _, watch in keyed]
+        present = {watch.id: watch for watch in watches}
+        queued = [wid for wid in self._scan_queue if wid in present]
+        known = set(queued)
+        new = [watch.id for watch in watches if watch.id not in known]
+        return [present[wid] for wid in new + queued]
+
+    def _update_scan_queue(self, order: List[str], checked: List[str], first: Optional[str]) -> None:
+        """The queue after a full scan in `order`: scanned watches to the back, the first one last of all.
+
+        `checked` are the watches the scan really searched (not refused by the Google quota), in scan
+        order; they move to the back, so refused and skipped watches stay ahead of them and come first
+        next time. Then the first watch scanned moves to the very end, so two full scans in a row never
+        start with the same watch (with 2 or more watches), even when every watch was scanned or none.
+        Every scan moves the front watch behind the others, so each watch reaches the front within as many
+        full scans as there are watches: nobody starves.
+        """
+        done = set(checked)
+        queue = [wid for wid in order if wid not in done] + list(checked)
+        if first is not None and first in queue:
+            queue.remove(first)
+            queue.append(first)
+        self._scan_queue = queue
 
     def scan_all_watches(self) -> List[Dict[str, Any]]:
         """Scan all active watches and return scan summaries."""
@@ -1101,17 +1105,25 @@ class DaemonTracker:
 
         results = []
         today_str = self._now().strftime("%Y-%m-%d")
-        for watch in self._fair_order(active_watches):
-            if _watch_is_past(watch, today_str):
-                logger.info(f"Watch {watch.id} skipped: departure date is in the past")
-                results.append({"watch_id": watch.id, "status": "past_dates", "triggered": False})
-                continue
-            res = self.scan_watch(watch)
-            results.append(res)
-            if not (isinstance(res, dict) and res.get("status") == STATUS_QUOTA):
-                self._mark_checked(watch)
-            # Short sleep between queries to avoid high server strain
-            time.sleep(1)
+        ordered = self._fair_order(active_watches)
+        checked: List[str] = []
+        first: Optional[str] = None
+        try:
+            for watch in ordered:
+                if _watch_is_past(watch, today_str):
+                    logger.info(f"Watch {watch.id} skipped: departure date is in the past")
+                    results.append({"watch_id": watch.id, "status": "past_dates", "triggered": False})
+                    continue
+                if first is None:
+                    first = watch.id
+                res = self.scan_watch(watch)
+                results.append(res)
+                if not (isinstance(res, dict) and res.get("status") == STATUS_QUOTA):
+                    checked.append(watch.id)
+                # Short sleep between queries to avoid high server strain
+                time.sleep(1)
+        finally:
+            self._update_scan_queue([w.id for w in ordered], checked, first)
 
         logger.info(f"Scan completed. Checked {len(results)} watches.")
         return results
