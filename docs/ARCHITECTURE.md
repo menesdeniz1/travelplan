@@ -353,6 +353,9 @@ Fiyat "tutar + para birimi" olarak da taşınır. Geçiş ekleyicidir: eski `*_t
 | `empty_page` | Ne kart ne metin | hata |
 | `blocked` | `/sorry/`, captcha, onay duvarı | hata + 15 dk soğuma |
 | `error` | İstisna, slot zaman aşımı, meşgul; yenilemeden sonra da süren Google sonuç hatası sayfası | hata |
+| `wrong_place` | Kartlar ayrıştırıldı ama Google başka bir yeri gösterdi (aşağıya bakın) | ne başarı ne hata |
+
+- **Yanlış yer (`wrong_place`, `wrong_place_side`):** `ok` bir sayfada, Google'a üç harfli havalimanı kodu olarak gönderilen bir uç için (şehir/metro adıyla gönderilen uçlar denetlenmez) `airports` alanı okunabilen kartların yarısından fazlası (`WRONG_PLACE_SHARE` = 0,5) o tarafta başka bir havalimanındaysa durum `wrong_place` olur. Aynı metro grubunun (`METRO_GROUPS`, şehir kodu `CITY_CODES`) diğer havalimanı yanlış sayılmaz (BRU istendi, CRL geldi). Canlıda görüldü: "ATH" Belçika'daki Ath'a çözülüp kartlar BRU/CRL'ye gitti. Sonuç boş liste; bellek içi ve kalıcı önbelleğe yazılmaz (o sayfanın takvimi de), sonraki arama sayfayı yeniden okur; `stats()["wrong_place"]` artar; `last_search_status` ve arama günlüğü durumu taşır. `FAILURE_STATUSES`/`SUCCESS_STATUSES` dışındadır: sayfa doğru okunduğu için ardışık hata sayacını artırmaz (sağlayıcıyı sağlıksız göstermez), sorunun kaynağı sorgu biçimi olduğu için de başarı sayılmaz (`last_ok_at` değişmez). Arayüzün sağlık göstergesi bu durumu çalışıyor sayar. Motor sonucuna arama sayısıyla tek bir uyarı eklenir (`google_wrong_place_warning`). Sorgu biçimi ve yeniden deneme değişmedi (O-8, canlı doğrulama ister).
 
 ### 7.2 Engelleme ve tarayıcı kaynakları
 - Görsel, font, medya ve izleme/reklam alan adlarına giden istekler engellenir.

@@ -157,5 +157,11 @@ def google_quota_warning(refused: int) -> str:
             "Sonuçlar eksik olabilir; bir süre sonra yeniden deneyin.")
 
 
+def google_wrong_place_warning(searches: int) -> str:
+    """Google showed another place than the airport code sent (provider status "wrong_place")."""
+    return (f"{searches} uçuş aramasında Google başka bir yeri gösterdi; "
+            "o aktarmalar değerlendirilemedi.")
+
+
 def is_google_quota_warning(text: object) -> bool:
     return str(text or "").startswith(GOOGLE_QUOTA_WARNING_PREFIX)

@@ -20,6 +20,7 @@ from .constants import (
     MAPS_BUDGET_WARNING,
     google_blocked_warning,
     google_quota_warning,
+    google_wrong_place_warning,
     MAX_OPTIONS_PER_FLIGHT_SET,
     NEAR_MISS_MAX,
     NEAR_MISS_SAVING,
@@ -54,6 +55,13 @@ def _google_block_counts(run: "_Run") -> Tuple[int, int]:
         return max(0, int(end.get(key, 0) or 0) - int(start.get(key, 0) or 0))
 
     return diff("blocked"), diff("refused")
+
+
+def _google_wrong_place_count(run: "_Run") -> int:
+    """Flight searches since this run started where Google showed another place than the code sent."""
+    start = run.flight_stats_start or {}
+    end = _provider_stats(run.engine.flight_provider) if run.engine is not None else {}
+    return max(0, int(end.get("wrong_place", 0) or 0) - int(start.get("wrong_place", 0) or 0))
 
 
 def _finish_trace(run: "_Run") -> Dict[str, Any]:
@@ -395,6 +403,9 @@ class _OptionsMixin:
         blocked, refused = _google_block_counts(run)
         if blocked or refused:
             run.warnings.append(google_blocked_warning(blocked, refused))
+        wrong_place = _google_wrong_place_count(run)
+        if wrong_place:
+            run.warnings.append(google_wrong_place_warning(wrong_place))
         if run.quota_refused:
             # The page quota, not the run's budget, stopped the plan: "increase the budget" would be wrong advice
             run.warnings[:] = [w for w in run.warnings if w != BUDGET_WARNING]
