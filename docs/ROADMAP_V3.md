@@ -84,6 +84,8 @@ Faz 1 sonrası bağımsız inceleme ve düzeltmeleri (#24–#26):
 
 Sıra önemlidir; her adım ayrı PR.
 
+**Optimizasyon işleri** (Aralık 2026 denetimi; on iş paketi, çoğu anahtar ya da onay gerektirmez ve Faz 2 kapısından önce yapılır): [OPTIMIZASYON_YOL_HARITASI.md](OPTIMIZASYON_YOL_HARITASI.md). İlk dördü doğruluk düzeltmesidir: altın ölçüt, sessiz kota reddi, özdeş aramanın tekilleştirilmesi, "ATH" yanlış çözülmesi.
+
 1. **FlixBus adlarını canlıda dene** (Faz 1 açığı 1; 5 dakikalık elle kontrol, sahibi yapar).
 2. **Golden kasetleri tamamla** (Faz 0 açığı 1): canlı yeniden kayıtla 490 eksik kaydı kapat. Faz 2 kapısı golden set üzerinden ölçüldüğü için önce bu gerekir. Canlı kazıma gerektirir; sahibin onayıyla.
 3. ~~**CI'ı sıkılaştır.**~~ Yapıldı.
