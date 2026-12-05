@@ -381,6 +381,25 @@ class SearchLog:
             return int(row["total"])
         return 0
 
+    def google_flight_pages_since(self, since_iso: str) -> int:
+        """Google Flights pages loaded since `since_iso`: logged live searches that opened a page.
+
+        Every live Google Flights search writes a row (google_flights_provider._finish_search). Rows of
+        searches that loaded no page are left out: Playwright missing ("unavailable"), block cooldown
+        ("blocked_cooldown"), quota refusal ("budget_exhausted") and a search that found no browser slot or
+        waited for an identical one ("error" whose detail starts with "busy", after an optional
+        "return=...;" prefix). An error-page reload is a second page of the same row and is not counted.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS total FROM searches WHERE searched_at >= ? "
+                "AND source IN ('google_flights', 'google_flights_roundtrip') "
+                "AND status NOT IN ('unavailable', 'blocked_cooldown', 'budget_exhausted') "
+                "AND NOT (status = 'error' AND (detail LIKE 'busy%' OR detail LIKE 'return=%;busy%'))",
+                ((since_iso or "").strip(),),
+            ).fetchone()
+        return int(row["total"] or 0) if row else 0
+
     @staticmethod
     def _run_row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
         trace_raw = row["trace"]

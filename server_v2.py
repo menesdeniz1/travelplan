@@ -207,6 +207,11 @@ class _LazySearchLog:
             return 0
         return self._opened().google_page_loads_since(since_iso)
 
+    def google_flight_pages_since(self, since_iso: str):
+        if self._log is None and not os.path.exists(self._path):
+            return 0
+        return self._opened().google_flight_pages_since(since_iso)
+
 
 def _start_background(target, *args) -> threading.Thread:
     """Run target(*args) on a daemon thread so the caller never waits for network I/O."""
@@ -294,6 +299,24 @@ daemon_tracker = DaemonTracker(
     trip_planner=trip_planner,
     rail_provider=rail_provider,
 )
+
+def _seed_google_budget() -> bool:
+    """At server start, fill the Google quota counters with this hour's and today's pages from the search log.
+
+    The counters are in memory only; without this a restart would hand out a fresh hour and day of quota.
+    No log (or an unreadable one) leaves them at 0, as before.
+    """
+    from travel_engine.google_budget import get_google_budget
+    try:
+        return get_google_budget().seed_from_log(search_log)
+    except Exception as e:
+        logger.warning("Google budget counters could not be filled from the search log: %s", e)
+        return False
+
+
+# Held while an /api/trip-search runs: one trip search at a time from the web UI (O-3).
+_trip_search_lock = threading.Lock()
+TRIP_SEARCH_BUSY_MESSAGE = "Şu anda başka bir gezi araması sürüyor. O bitince tekrar deneyin."
 
 
 def _parse_trip_date(value: str) -> str:
@@ -986,6 +1009,15 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"status": "error", "message": str(e)})
                 return
 
+            # One trip search at a time (O-3): a second one answers "busy" at once instead of queueing
+            # behind the first for the same Google pages. Telegram and watch scans do not take this lock.
+            if not _trip_search_lock.acquire(blocking=False):
+                self._send_json(429, {
+                    "status": "error",
+                    "message": TRIP_SEARCH_BUSY_MESSAGE,
+                    "error": "busy",
+                })
+                return
             try:
                 result = trip_planner.plan_trip(
                     origin=origin,
@@ -1001,6 +1033,8 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                     "error": str(e),
                 })
                 return
+            finally:
+                _trip_search_lock.release()
 
             try:
                 search_log.record_run(
@@ -1419,6 +1453,9 @@ if __name__ == "__main__":
         observations.prune()
     except Exception as e:
         logger.warning("[Observations] Startup prune failed: %s", e)
+
+    # Google quota counters survive a restart: refilled from the search log (O-5)
+    _seed_google_budget()
 
     # Start 7/24 background price monitoring loop
     import threading

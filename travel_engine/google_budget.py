@@ -104,6 +104,7 @@ class GoogleBudgetGovernor:
 
         self._total_granted = 0
         self._total_refused = 0
+        self._total_refunded = 0
 
     @property
     def background_hourly_limit(self) -> int:
@@ -132,6 +133,14 @@ class GoogleBudgetGovernor:
 
         Returns True if granted, False if refused.
         """
+        return self.take_at(kind) is not None
+
+    def take_at(self, kind: Optional[str] = None) -> Optional[float]:
+        """take(), but a granted unit returns the clock time it was counted at (None: refused).
+
+        Give that time to refund(taken_at=...) so the unit is given back only to the windows it was
+        counted in.
+        """
         priority = kind or get_current_priority()
         if priority not in PRIORITY_CLASSES:
             priority = PRIORITY_INTERACTIVE
@@ -154,7 +163,7 @@ class GoogleBudgetGovernor:
                         bg_hourly,
                         self.background_hourly_limit,
                     )
-                    return False
+                    return None
 
                 if bg_daily >= self.background_daily_limit:
                     self._refused_by_kind[priority] += 1
@@ -165,7 +174,7 @@ class GoogleBudgetGovernor:
                         bg_daily,
                         self.background_daily_limit,
                     )
-                    return False
+                    return None
 
             # Check overall caps
             if self._hourly_count >= self.hourly_limit:
@@ -177,7 +186,7 @@ class GoogleBudgetGovernor:
                     self._hourly_count,
                     self.hourly_limit,
                 )
-                return False
+                return None
 
             if self._daily_count >= self.daily_limit:
                 self._refused_by_kind[priority] += 1
@@ -188,7 +197,7 @@ class GoogleBudgetGovernor:
                     self._daily_count,
                     self.daily_limit,
                 )
-                return False
+                return None
 
             # Request granted
             self._hourly_count += 1
@@ -196,7 +205,70 @@ class GoogleBudgetGovernor:
             self._hourly_by_kind[priority] = self._hourly_by_kind.get(priority, 0) + 1
             self._daily_by_kind[priority] = self._daily_by_kind.get(priority, 0) + 1
             self._total_granted += 1
-            return True
+            return now
+
+    def refund(self, kind: Optional[str] = None, taken_at: Optional[float] = None) -> None:
+        """Give back one unit `take(kind)` granted but no page used (the search found no browser slot).
+
+        With `taken_at` (the time take_at() returned) the unit leaves the hourly counters only while the
+        hour it was taken in is still the current one, and the daily counters only while its day is: a
+        unit of a window that has already been reset is gone from that window, and the new window's count
+        belongs to other searches. The hourly and daily windows are judged apart, totals and per-priority
+        counters alike. Without `taken_at` the current windows are used. Counters never go below 0;
+        refusal counters are not touched (the unit was granted, not refused).
+        """
+        priority = kind or get_current_priority()
+        if priority not in PRIORITY_CLASSES:
+            priority = PRIORITY_INTERACTIVE
+        now = self.clock()
+        with self._lock:
+            self._refresh_windows_locked(now)
+            same_hour = same_day = True
+            if taken_at is not None:
+                same_hour = int(taken_at // 3600) == self._current_hour
+                same_day = (datetime.fromtimestamp(taken_at, tz=timezone.utc).strftime("%Y-%m-%d")
+                            == self._current_day)
+            if same_hour:
+                self._hourly_count = max(0, self._hourly_count - 1)
+                self._hourly_by_kind[priority] = max(0, self._hourly_by_kind.get(priority, 0) - 1)
+            if same_day:
+                self._daily_count = max(0, self._daily_count - 1)
+                self._daily_by_kind[priority] = max(0, self._daily_by_kind.get(priority, 0) - 1)
+            self._total_granted = max(0, self._total_granted - 1)
+            self._total_refunded += 1
+
+    def seed_from_log(self, search_log: Any) -> bool:
+        """Fill the hourly and daily counters with the pages the search log saw in the current windows.
+
+        Counters live in memory, so a restart would otherwise give a fresh hour and day of quota. The
+        windows are the governor's own (the current clock hour and UTC day). The log holds only Google
+        Flights searches (SearchLog.google_flight_pages_since), one row per search: Google Maps Transit and
+        Google Hotels pages and error-page reloads also take units but are not in it, so the filled counters
+        are a lower bound and can stay below what they would have held without the restart. The log has no
+        priority per page, so the pages go to the totals only (they count against every class's total cap,
+        not against the background share). A counter is never lowered. Returns False and changes nothing
+        when the log is missing or cannot be read.
+        """
+        reader = getattr(search_log, "google_flight_pages_since", None)
+        if search_log is None or not callable(reader):
+            return False
+        now = self.clock()
+        hour_start = int(now // 3600) * 3600
+        day_start = datetime.fromtimestamp(now, tz=timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        hour_iso = datetime.fromtimestamp(hour_start, tz=timezone.utc).isoformat(timespec="seconds")
+        day_iso = day_start.isoformat(timespec="seconds")
+        try:
+            hourly = max(0, int(reader(hour_iso) or 0))
+            daily = max(0, int(reader(day_iso) or 0))
+        except Exception:
+            logger.warning("Google budget counters could not be read from the search log", exc_info=True)
+            return False
+        with self._lock:
+            self._refresh_windows_locked(now)
+            self._hourly_count = max(self._hourly_count, hourly)
+            self._daily_count = max(self._daily_count, daily, hourly)
+        logger.info("Google budget counters filled from the search log: %d this hour, %d today", hourly, daily)
+        return True
 
     def stats(self) -> Dict[str, Any]:
         """Return a snapshot of current budget limits and consumption."""
@@ -217,6 +289,7 @@ class GoogleBudgetGovernor:
                 "refused_by_kind": dict(self._refused_by_kind),
                 "total_granted": self._total_granted,
                 "total_refused": self._total_refused,
+                "total_refunded": self._total_refunded,
             }
 
 
