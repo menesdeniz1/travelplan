@@ -39,7 +39,6 @@ Onay ya da anahtar gerektirmeyen paketlerin tamamı yapıldı ve `main`'e birle�
 
 Hedeften sapmalar:
 
-- **O-6:** "3 sn üstü test yok" tutmadı: `test_each_submodule_imports_in_a_clean_process` ~4,5 sn (on alt modülü ayrı süreçte içe aktarıyor; paralel çalıştırılırsa ~1 sn). Toplam süre hedefi (≤ 60 sn) tuttu.
 - **O-10:** takvim çağrısı ≤ 212 olmadı (237): bellek anahtarı `max_age_secs` içeriyor (budama ile sıralama farklı tazelik ister) ve yalnız boş takvim bellekte tutuluyor (dolu takvim aynı arama içinde değişebiliyor).
 - **O-5:** sayaç doldurma bir alt sınırdır: yalnız Google Flights günlük satırları sayılır; Maps, Hotels ve hata sayfası yenilemeleri günlükte yok. Adil sıra bellekte tutulur, yeniden başlatmada kayıtlı sıradan başlar.
 - **O-9:** varış ucu için erteleme kararı verilmiyor. Karar yalnız zincir aramasının zaten soracağı kara sorgularıyla veriliyor (ek Maps sayfası sıfır); varış ucunda iniş saati bilinmeden "bağlantı yok" kanıtlanamıyor.
@@ -52,13 +51,24 @@ Hedeften sapmalar:
 4. Canlı izlerde `defer_ground_unused` 0 mı, `deferred_pruned` ne sıklıkta, `best_score` süresi (yoğun yapay veride anahtar açıkken `auto1` 1,0 → 2,8 sn).
 5. `DEFER_BOUND_MARGIN` (1,3) kalibre edilmedi; kasetlerde yalnız `ath_prg`'de tetikleniyor.
 
-### İşler sırasında bulunan, yapılmayan küçükler
+### İşler sırasında bulunan küçükler
 
-- `flixbus_provider._city_cache`, `trenitalia_provider._location_cache` ve `_can_resolve_cache` da sınırsız (anahtarları yer adı; büyüme yavaş). Aynı `bounded_cache.remember` ile sınırlanabilir.
-- `ObiletFromPrices.reset_shared_state()` `_SHARED`'i yeni nesneye bağlıyor; `obilet_schedule` eskisini tutmaya devam ediyor, sıfırlamadan sonra iki sağlayıcı aynı hız sınırını paylaşmıyor.
-- `ARCHITECTURE.md` §7.1 madde 6 hata sayfası yenilemesinin kota birimi almadığını söylüyor; kod alıyor.
-- Doğrulanmamış gözlem: otomatik kipte bir aday havalimanına inip aynı havalimanından yeniden uçan zincir (kalış yoksa) kurulmuyor gibi; öyleyse ertesi gün sorgularının bir kısmı kapalı kipte de boşa gidiyor olabilir.
+Yapıldı (PR 42–44):
+
+- FlixBus şehir ve Trenitalia istasyon önbellekleri 1024 girişle sınırlandı.
+- `ObiletFromPrices.reset_shared_state()` paylaşılan nesneyi yerinde temizliyor; sıfırlamadan sonra iki Obilet sağlayıcısı aynı hız sınırını paylaşmayı sürdürüyor (yalnız testlerden çağrılıyordu).
+- `ARCHITECTURE.md` §7.1 madde 6 koda göre düzeltildi (hata sayfası yenilemesi bir kota birimi alır).
+- Alt modül içe aktarma testi süreçleri eşzamanlı başlatıyor (~4,5 sn → < 1 sn); O-6'nın "3 sn üstü test yok" hedefi artık tutuyor.
+- `TRAVELPLAN_TRANSITOUS_MIN_INTERVAL`: kendi MOTIS sunucusu için istek aralığı (0 geçerli); `api.transitous.org` için 1 sn'nin altına inmez ([MOTIS_KURULUM.md](MOTIS_KURULUM.md) Bulgu 3).
+- Arayüzde Transitous veri kaynağı atfı ve bağlantısı (Faz 1 açığı 9).
+- **Zincir kuralı hatası:** otomatik kipte motor, varış tarafındaki yan aday havalimanına uçakla inip aynı havalimanından yeniden uçan rotayı (ör. Prag → Bratislava → Viyana) kurmuyordu; planlama ise bu bağlantılar için ertesi gün sorguları atıyor, sonuçları kullanılamıyordu. Düzeltildi: kalışı olmayan yan varış adayında 180 dk kuralıyla devam uçuşu kurulur; bu yoldan kurulan zincir daha önce geçtiği havalimanına yeniden inemez. Altın skorlar ve bench ilk seçenekleri aynı; canlı veride kaç ek seçenek getirdiği kasetlerle ölçülemedi (kasetlerde ertesi gün kaydı yok).
+
+Açık kalan:
+
 - Replay anahtarı `earliest_dep_time` içermiyor (yukarıdaki 2. madde); sonraki kayıtta eklenmesi değerlendirilmeli.
+- Yan varış adayından hedefe **aynı gün** uçuş araması planlanmıyor (yalnız ertesi gün); aynı gün bağlantısı, aday aynı zamanda kalkış tarafı adayıysa bulunuyor. Plana eklemek bütçe harcar; canlı izlerle karar verilmeli.
+- Sabit duraklı (via) kipte yan giriş adayından kalkan uçuş zincire giremiyor; plan böyle bir arama yapmadığı için bugün etkisi yok.
+- `groundSourceTag` Transitous bacağına kaynak etiketi koymuyor (atıf satırı var, bacak etiketi yok).
 
 ## Bulgular
 
