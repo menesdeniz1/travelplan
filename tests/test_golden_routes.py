@@ -17,6 +17,16 @@ from travel_engine.route_engine import RouteEngine
 GOLDEN_DIR = os.path.join(os.path.dirname(__file__), "golden")
 BASELINE_PATH = os.path.join(GOLDEN_DIR, "baseline.json")
 
+# İki bütçe aynı kümeyle karşılaştırılır; iki ayrı ölçüt vardır:
+#   puan isabeti  : bütçe 20'nin puana göre ilk TOP_N seçeneğinin en ucuzu, bütçe 40'ın
+#                   ilk TOP_N seçeneğinin en ucuzuna TOLERANCE içinde yakın mı
+#                   (sıralama, kısıtlı bütçede de aynı kalitede öneri çıkarıyor mu).
+#   en ucuz isabeti: bütçe 20'nin TÜM seçeneklerinin en ucuzu, bütçe 40'ın tüm
+#                   seçeneklerinin en ucuzuna TOLERANCE içinde yakın mı
+#                   (kısıtlı bütçe en ucuz rotayı hiç buldu mu).
+TOP_N = 3
+TOLERANCE = 0.02
+
 SCENARIOS = {
     "ath_prg": {
         "origin": "Atina",
@@ -45,10 +55,29 @@ SCENARIOS = {
 }
 
 
+def _cheapest(options):
+    """En düşük true_total_try; fiyatı tam (price_complete) seçenekler varsa yalnız onlar."""
+    complete = [o for o in options if o.get("price_complete") and o.get("true_total_try") is not None]
+    pool = complete or [o for o in options if o.get("true_total_try") is not None]
+    return min((o["true_total_try"] for o in pool), default=None)
+
+
+def _within(candidate, reference):
+    if candidate is None or reference is None:
+        return False
+    return candidate <= reference * (1 + TOLERANCE)
+
+
+def _gap_pct(candidate, reference):
+    if candidate is None or reference is None or not reference:
+        return None
+    return round((candidate - reference) / reference * 100, 2)
+
+
 def evaluate_scenario(
     name: str, config: Dict[str, Any], golden_base: str = GOLDEN_DIR, with_memory: bool = False
 ) -> Dict[str, Any]:
-    """Run a scenario in offline replay mode with budgets 40 and 20, returning hit metrics."""
+    """Run a scenario in offline replay mode with budgets 40 and 20; return both hit metrics."""
     scenario_dir = os.path.join(golden_base, name)
     if not os.path.isdir(scenario_dir):
         raise FileNotFoundError(f"Recorded cassette directory not found: {scenario_dir}")
@@ -65,34 +94,25 @@ def evaluate_scenario(
         store = ObservationStore(db_path)
 
     try:
-        # 1. Budget 40: find best known true_total_try (preferring price_complete)
         engine40 = RouteEngine(fp, gp, airport_db=db, max_parallel_searches=1, observations=store)
         kwargs40 = dict(config)
         kwargs40["flight_search_budget"] = 40
-        res40 = engine40.search(**kwargs40)
-        options40 = res40.get("options", [])
+        options40 = engine40.search(**kwargs40).get("options", [])
 
-        complete_opts = [o for o in options40 if o.get("price_complete") and o.get("true_total_try") is not None]
-        if complete_opts:
-            best_known = min(o["true_total_try"] for o in complete_opts)
-        else:
-            valid_opts = [o for o in options40 if o.get("true_total_try") is not None]
-            best_known = min((o["true_total_try"] for o in valid_opts), default=None)
-
-        # 2. Budget 20: test if any of top 3 is within 2% of best_known
         engine20 = RouteEngine(fp, gp, airport_db=db, max_parallel_searches=1, observations=store)
         kwargs20 = dict(config)
         kwargs20["flight_search_budget"] = 20
-        res20 = engine20.search(**kwargs20)
-        options20 = res20.get("options", [])
-        top3 = options20[:3]
-        top3_prices = [o["true_total_try"] for o in top3 if o.get("true_total_try") is not None]
-        budget_20_best = min(top3_prices) if top3_prices else None
+        options20 = engine20.search(**kwargs20).get("options", [])
 
-        hit = False
-        if best_known is not None and top3_prices:
-            margin_cap = best_known * 1.02
-            hit = any(p <= margin_cap for p in top3_prices)
+        # Puan isabeti: iki bütçenin de ilk TOP_N seçeneği.
+        top_b40 = _cheapest(options40[:TOP_N])
+        top_b20 = _cheapest(options20[:TOP_N])
+        hit = _within(top_b20, top_b40)
+
+        # En ucuz isabeti: iki bütçenin de tüm seçenekleri.
+        cheapest_b40 = _cheapest(options40)
+        cheapest_b20 = _cheapest(options20)
+        cheapest_hit = _within(cheapest_b20, cheapest_b40)
 
         # Kayıtta olmayan (kaçak) çağrı sayaçları. Varsayılan değer YOK: öznitelik adı
         # yanlış yazılırsa AttributeError ile patlasın, sessizce 0 okunmasın.
@@ -100,9 +120,13 @@ def evaluate_scenario(
         ground_misses = gp.unrecorded_calls
         misses = flight_misses + ground_misses
         return {
-            "best_known": best_known,
-            "budget_20_best": budget_20_best,
+            "top_b40": top_b40,
+            "top_b20": top_b20,
             "hit": hit,
+            "cheapest_b40": cheapest_b40,
+            "cheapest_b20": cheapest_b20,
+            "cheapest_hit": cheapest_hit,
+            "cheapest_gap_pct": _gap_pct(cheapest_b20, cheapest_b40),
             "misses": misses,
             "flight_misses": flight_misses,
             "ground_misses": ground_misses,
@@ -123,17 +147,22 @@ def evaluate_all(golden_base: str = GOLDEN_DIR, with_memory: bool = False) -> Di
     """Evaluate all scenarios and compute aggregate score."""
     scenario_results = {}
     hits = 0
+    cheapest_hits = 0
     total_misses = 0
     for name, cfg in SCENARIOS.items():
         res = evaluate_scenario(name, cfg, golden_base=golden_base, with_memory=with_memory)
         scenario_results[name] = res
         if res["hit"]:
             hits += 1
+        if res["cheapest_hit"]:
+            cheapest_hits += 1
         total_misses += res["misses"]
 
     score = hits / len(SCENARIOS) if SCENARIOS else 0.0
+    cheapest_score = cheapest_hits / len(SCENARIOS) if SCENARIOS else 0.0
     return {
         "score": round(score, 4),
+        "cheapest_score": round(cheapest_score, 4),
         "total_misses": total_misses,
         "scenarios": scenario_results,
     }
@@ -143,29 +172,20 @@ def generate_baseline(out_path: str = BASELINE_PATH, golden_base: str = GOLDEN_D
     """Generate baseline.json from current engine replay results."""
     eval_no_mem = evaluate_all(golden_base=golden_base, with_memory=False)
     eval_mem = evaluate_all(golden_base=golden_base, with_memory=True)
+    fields = ("top_b40", "top_b20", "hit", "cheapest_b40", "cheapest_b20", "cheapest_hit", "cheapest_gap_pct", "misses")
+
+    def pick(ev):
+        return {name: {k: sc[k] for k in fields} for name, sc in ev["scenarios"].items()}
+
     baseline_payload = {
         "score": eval_no_mem["score"],
+        "cheapest_score": eval_no_mem["cheapest_score"],
         "total_misses": eval_no_mem["total_misses"],
-        "scenarios": {
-            name: {
-                "best_known": s["best_known"],
-                "budget_20_best": s["budget_20_best"],
-                "hit": s["hit"],
-                "misses": s["misses"],
-            }
-            for name, s in eval_no_mem["scenarios"].items()
-        },
+        "scenarios": pick(eval_no_mem),
         "score_with_memory": eval_mem["score"],
+        "cheapest_score_with_memory": eval_mem["cheapest_score"],
         "total_misses_with_memory": eval_mem["total_misses"],
-        "scenarios_with_memory": {
-            name: {
-                "best_known": s["best_known"],
-                "budget_20_best": s["budget_20_best"],
-                "hit": s["hit"],
-                "misses": s["misses"],
-            }
-            for name, s in eval_mem["scenarios"].items()
-        },
+        "scenarios_with_memory": pick(eval_mem),
     }
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
@@ -198,6 +218,27 @@ class GoldenRoutesTests(unittest.TestCase):
             f"Total replay misses {eval_res['total_misses']} exceed baseline {baseline[total_key]}",
         )
 
+    def _report(self, label, eval_res, base_score):
+        print(
+            f"\n[Golden Routes - {label}] Score: {eval_res['score']:.2f} (baseline: {base_score:.2f}), "
+            f"cheapest score: {eval_res['cheapest_score']:.2f}, misses: {eval_res['total_misses']}"
+        )
+        for name, s in eval_res["scenarios"].items():
+            print(
+                f"  - {name}: hit={s['hit']} (top b20={s['top_b20']}, b40={s['top_b40']}), "
+                f"cheapest_hit={s['cheapest_hit']} (b20={s['cheapest_b20']}, b40={s['cheapest_b40']}, "
+                f"gap={s['cheapest_gap_pct']}%), misses={s['misses']} "
+                f"(flight={s['flight_misses']}, ground={s['ground_misses']})"
+            )
+
+    def _assert_cheapest_score(self, eval_res, baseline, key):
+        self.assertIn(key, baseline, f"Baseline missing {key}. Run --update-baseline.")
+        self.assertGreaterEqual(
+            eval_res["cheapest_score"],
+            float(baseline[key]),
+            f"Golden cheapest score {eval_res['cheapest_score']:.2f} fell below baseline {baseline[key]}",
+        )
+
     def test_golden_routes_replay_matches_baseline(self):
         if not os.path.exists(BASELINE_PATH):
             self.fail(f"Baseline file missing: {BASELINE_PATH}. Generate with scripts/golden_record.py.")
@@ -209,14 +250,8 @@ class GoldenRoutesTests(unittest.TestCase):
         score = eval_res["score"]
         base_score = float(baseline.get("score", 0.0))
 
-        # Raporlama için senaryo çıktıları
-        print(f"\n[Golden Routes - No Memory] Score: {score:.2f} (baseline: {base_score:.2f}), misses: {eval_res['total_misses']}")
-        for name, s in eval_res["scenarios"].items():
-            print(
-                f"  - {name}: hit={s['hit']}, best_known={s['best_known']}, "
-                f"b20_best={s['budget_20_best']}, misses={s['misses']} "
-                f"(flight={s['flight_misses']}, ground={s['ground_misses']})"
-            )
+        self._report("No Memory", eval_res, base_score)
+        self._assert_cheapest_score(eval_res, baseline, "cheapest_score")
 
         self.assertGreaterEqual(
             score,
@@ -239,14 +274,8 @@ class GoldenRoutesTests(unittest.TestCase):
         score = eval_res["score"]
         base_score = float(baseline.get("score_with_memory", 0.0))
 
-        # Raporlama için senaryo çıktıları
-        print(f"\n[Golden Routes - With Memory] Score: {score:.2f} (baseline: {base_score:.2f}), misses: {eval_res['total_misses']}")
-        for name, s in eval_res["scenarios"].items():
-            print(
-                f"  - {name}: hit={s['hit']}, best_known={s['best_known']}, "
-                f"b20_best={s['budget_20_best']}, misses={s['misses']} "
-                f"(flight={s['flight_misses']}, ground={s['ground_misses']})"
-            )
+        self._report("With Memory", eval_res, base_score)
+        self._assert_cheapest_score(eval_res, baseline, "cheapest_score_with_memory")
 
         self.assertGreaterEqual(
             score,
