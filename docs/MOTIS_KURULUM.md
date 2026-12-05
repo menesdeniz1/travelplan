@@ -82,7 +82,7 @@ Bulgaristan (BDZ) ve Yunanistan (Hellenic Train), Türkçe adlarla:
 | Sofya → Plovdiv / Varna / Burgas / Ruse | 3'er sefer (ilk denemede 0; Bulgu 5) |
 | Plovdiv → Burgas | 3 sefer |
 | Atina ⇄ Selanik | 2'şer sefer (ilk denemede 0; Bulgu 5) |
-| Atina → Patras, Selanik → Dedeağaç, Atina → Larissa | 0 (nedeni incelenmedi) |
+| Atina → Patras, Selanik → Dedeağaç, Atina → Larissa | 0 (Bulgu 7) |
 
 Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla aynı.
 
@@ -99,6 +99,8 @@ Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla 
 5. **Sunucu yalnız verisindeki adları tanıyor.** Bulgaristan sunucusu "Sofya" için durak bulamadı, "Sofia" için garı buldu; arama şehir merkezinden (gara 1,7 km) başladı ve boş döndü. **Düzeltildi:** bir ad çapa vermezse şehrin bilinen diğer yazımları (`airports.city_spellings`) sırayla deneniyor; sonuç 30 gün önbellekte.
 
 6. **İçe aktarma beklenenden çok ucuz.** Tarife kısmı ihmal edilebilir; maliyetin tamamı haritadan geliyor ve harita boyutuyla orantılı görünüyor (656 MB → 4,5 GB RAM, 1,4 GB disk). Kaba tahmin: hedef bölgenin tamamı (Türkiye + Balkanlar + Orta Avrupa + İtalya, birkaç GB harita) tek bir orta boy sunucuya sığar. Bu bir tahmindir, ölçüm değil.
+
+7. **Yunanca yazılmış durak adları hâlâ bulunamıyor.** Hellenic Train beslemesinde durak adları yalnız Yunan alfabesiyle ("Λάρισα", "Αλεξανδρούπολη"); şehir sözlüğümüzde bu yazımlar yok, Latin harfli adlar durak bulamıyor ve arama şehir merkezinden başlayıp boş dönüyor. Patras'ta ayrıca çapa olarak feribot iskelesi seçiliyor (raylı ya da otobüs modu aranmıyor; önceden var olan davranış). **Öneri (yapılmadı):** ad yerine konumla çapa bulmak: şehir merkezinin çevresindeki durakları MOTIS'in `/api/v1/map/stops` ucundan almak. Bu, yazım sorununu kökten çözer ve feribot iskelesini eler; Transitous'ta da çalışır.
 
 ## Lisans durumu (yalnız denenen bölge)
 
@@ -119,5 +121,5 @@ Bu kurulumla da kapanmayanlar (besleme yok): Türkiye'nin yerli otobüs firmalar
 1. ~~`bg` ve `gr` bölgelerini tek tek içe aktar.~~ Yapıldı.
 2. Linux/WSL/Docker üzerinde üç ülke haritasını birleştir, sınır ötesi rotayı dene (İstanbul → Sofya, Sofya → Selanik). Bu makinede WSL, Docker ve `osmium` yok; kurulmaları gerekir.
 3. Hedef bölgenin tamamını ölç; B yolu için sunucu boyutunu bu ölçümden çıkar.
-4. Bulgu 3'teki hız sınırı değişikliğine karar ver; Yunanistan'da boş dönen üç rotayı incele.
+4. Bulgu 3'teki hız sınırı değişikliğine ve Bulgu 7'deki konumla çapa bulma önerisine karar ver.
 5. Besleme sahiplerinden ticari kullanım izinlerini sor (B kararından önce).
