@@ -55,6 +55,9 @@ ROME = ZoneInfo("Europe/Rome")
 DEFAULT_CACHE_TTL_SECONDS = 30 * 60
 # Searches kept in memory (_search_cache); when full the oldest goes (bounded_cache.remember).
 MAX_SEARCH_CACHE_ENTRIES = 256
+# Station lookups kept in memory (_location_cache, _can_resolve_cache); small entries with a long lifetime,
+# so a larger limit. When full the oldest goes (bounded_cache.remember).
+MAX_LOCATION_CACHE_ENTRIES = 1024
 LOCATION_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_MIN_INTERVAL_SECS = 1.0
 BLOCK_COOLDOWN_SECONDS = 15 * 60
@@ -434,7 +437,7 @@ class TrenitaliaProvider:
         except Exception:  # _Failure is recorded already; anything else is treated the same, uncached
             return False
         with self._lock:
-            self._can_resolve_cache[key] = (now, answer)
+            remember(self._can_resolve_cache, key, (now, answer), MAX_LOCATION_CACHE_ENTRIES)
         return answer
 
     def health_status(self) -> dict:
@@ -617,7 +620,7 @@ class TrenitaliaProvider:
         except ValueError as exc:
             raise self._record_failure(200, f"unexpected locations response: {exc}")
         with self._lock:
-            self._location_cache[city_fold] = (now, found)
+            remember(self._location_cache, city_fold, (now, found), MAX_LOCATION_CACHE_ENTRIES)
         return list(found)
 
     # -- HTTP and health -----------------------------------------------------

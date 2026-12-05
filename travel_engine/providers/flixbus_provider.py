@@ -56,6 +56,8 @@ CITY_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_CACHE_TTL_SECONDS = 30 * 60
 # Searches kept in memory (_search_cache); when full the oldest goes (bounded_cache.remember).
 MAX_SEARCH_CACHE_ENTRIES = 256
+# City lookups kept in memory (_city_cache); small entries with a long lifetime, so a larger limit.
+MAX_CITY_CACHE_ENTRIES = 1024
 BLOCKED_STATUSES = frozenset({403, 429})
 BLOCK_COOLDOWN_SECONDS = 15 * 60
 DEFAULT_MIN_INTERVAL_SECS = 0.8
@@ -527,7 +529,7 @@ class FlixBusProvider:
         chosen = _pick_cities(cities, qkey, _names_airport(qkey))
         result = [(str(c["id"]), str(c["name"])) for c in chosen]
         with self._lock:
-            self._city_cache[qkey] = (now, result)
+            remember(self._city_cache, qkey, (now, result), MAX_CITY_CACHE_ENTRIES)
         return list(result)
 
     def _search_options(self, from_id: str, to_id: str, date_iso: str, date_flix: str) -> List[_Option]:
