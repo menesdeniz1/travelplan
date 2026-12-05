@@ -109,6 +109,13 @@ class _ChainsMixin:
         if key in self.ground_cache:
             self.count("ground_query_cache_hits")
             return self.ground_cache[key]
+        adopted = self._link_cache.pop(key, None)
+        if adopted is not None:
+            # A deferral lookup already asked the provider for this key (see ground_link; never without
+            # _Run.defer): its answer moves into ground_cache now that the chain search asks for it too.
+            self.ground_cache[key], dropped = adopted
+            self.real_filtered += dropped
+            return self.ground_cache[key]
         if self.ground is None:
             return []
         self.count("ground_queries")

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import inspect
 import math
+import os
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, NamedTuple, Optional, Sequence, Tuple
 
 from travel_engine import airports as _airports
 from travel_engine.airports import Airport
 
-from .constants import DATE_FMT, DEDUPE_TOTAL_TOLERANCE, LCC_HUBS, _CODE_RE
+from .constants import DATE_FMT, DEDUPE_TOTAL_TOLERANCE, DEFER_QUEUE_ENV, LCC_HUBS, _CODE_RE
 from .timeutil import _moment_key
 
 
@@ -160,3 +161,62 @@ def _flight_card_price(raw: Dict[str, Any]) -> Optional[float]:
     if not math.isfinite(price) or price <= 0:
         return None
     return price
+
+
+# ---------------------------------------------------------------- deferred queue (O-9)
+# Source-independent: these know nothing about a price source, a provider or the engine's state. The caller
+# turns what it knows (ground segments, flights of earlier searches, a calendar minimum) into Link records.
+
+def defer_queue_enabled() -> bool:
+    """Opt-in: True only when TRAVELPLAN_DEFER_QUEUE is '1', 'true' or 'yes'. Read on every call, default off."""
+    return os.environ.get(DEFER_QUEUE_ENV, "").strip().lower() in ("1", "true", "yes")
+
+
+class Link(NamedTuple):
+    """One way to get to a stop, or on from it: a ground connection, or the flights of an earlier leg.
+
+    known: False while the answer has not been asked yet (a search still ahead in the queue).
+    count: services or flights found (0 with known=True: asked, nothing found).
+    price: the cheapest real price among them; None when unknown (no fare, or only an estimate).
+    """
+    known: bool = True
+    count: int = 0
+    price: Optional[float] = None
+
+
+def reachable(links: Iterable[Link]) -> Optional[bool]:
+    """Can a stop (a side candidate, a connection airport) really be reached through ``links``?
+
+    True: at least one link found something (a ground connection exists, or the first leg returned flights).
+    False: every link was asked and none found anything.
+    None: undecided: no link at all, or nothing found so far while an answer is still missing.
+    """
+    links = list(links)
+    if any(link.count > 0 for link in links):
+        return True
+    if links and all(link.known for link in links):
+        return False
+    return None
+
+
+def _cheapest_link(links: Iterable[Link]) -> float:
+    """Lower bound of the price of getting through ``links``: 0 unless every link is known and every link that
+    found something has a real price (then the cheapest of them)."""
+    links = list(links)
+    found = [link for link in links if link.count > 0]
+    if not found or any(not link.known for link in links) or any(link.price is None for link in found):
+        return 0.0
+    return max(0.0, min(float(link.price) for link in found))
+
+
+def lower_bound(leg_price: Optional[float] = None, access: Iterable[Link] = (),
+                egress: Iterable[Link] = ()) -> float:
+    """Lower bound of the total price of any chain that uses the searched leg.
+
+    leg_price: the known minimum price of the leg itself (None: unknown, adds 0).
+    access: the ways to the leg's departure end; egress: the ways on from its arrival end. Each side adds its
+    cheapest known price; a side without links, with an unanswered link or with an unpriced one adds 0, so the
+    result never overstates. It is compared with the best total found so far (see _Run.defer_reason).
+    """
+    own = float(leg_price) if leg_price is not None and math.isfinite(float(leg_price)) and leg_price > 0 else 0.0
+    return own + _cheapest_link(access) + _cheapest_link(egress)

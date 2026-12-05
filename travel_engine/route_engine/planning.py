@@ -4,6 +4,7 @@ next_day_queue)."""
 from __future__ import annotations
 
 import contextvars
+import itertools
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -489,12 +490,15 @@ class _PlanningMixin:
         return out
 
     def run_categories(self, categories: List[Tuple[str, Optional[float], List[Tuple[Any, Any, str]]]],
-                       capped: bool) -> None:
+                       capped: bool, defer: bool = False) -> None:
         """Run the queues in order. With capped=True a category with a share stops at share * budget.
 
         Searches are reserved against the budget in queue order and run in batches of ``concurrency``.
         A batch is run (and ingested) before the next one is reserved, so pruning sees the flights of
         every earlier batch. With concurrency 1 this is the one-at-a-time loop it always was.
+
+        defer=True (deferred queue, see run_plan): a search that defer_search puts off is skipped here, takes
+        no budget and no share, and runs in run_deferred.
         """
         width = max(1, int(self.concurrency))
         for label, share, queue in categories:
@@ -520,6 +524,8 @@ class _PlanningMixin:
                 if self.should_prune(label, frm, to, date):
                     self.pruned.add(key)
                     continue
+                if defer and self.defer_search(label, frm, to, date, batch_keys, flush):
+                    continue
                 if self.used >= self.budget:
                     flush()
                     raise _BudgetStop()
@@ -539,16 +545,29 @@ class _PlanningMixin:
         airports, searched only with budget left after every other category).
 
         Known price bounds reorder each queue (order_queue): a queue of blocks (_QueueBlocks) only inside each
-        block, so the endpoint order of a multi-airport destination is kept."""
+        block, so the endpoint order of a multi-airport destination is kept.
+
+        Deferred queue (self.defer, automatic mode only; off by default): in every pass above a search that
+        defer_search puts off (no ground connection to a candidate, a connection's first leg empty or too
+        expensive) is skipped, and a last pass (run_deferred) searches those with the budget that is left.
+        Deferring is not pruning: with enough budget the same searches run, in another order."""
         categories = [(label, share, self.order_queue(queue)) for label, share, queue in categories]
         main = [c for c in categories if c[0] not in LATE_CATEGORIES]
         late = [c for c in categories if c[0] in LATE_CATEGORIES]
+        defer = bool(self.defer) and not self.via
+        # Off: run_categories is called exactly as before (no extra argument), so nothing changes
+        mode: Dict[str, Any] = {"defer": True} if defer else {}
+        if defer:
+            self.index_plan(categories)
         try:
-            self.run_categories(main, capped=True)
-            self.run_categories(main, capped=False)
+            self.run_categories(main, capped=True, **mode)
+            self.run_categories(main, capped=False, **mode)
             if next_day:
-                self.run_categories([("next_day", None, self.order_queue(self.next_day_queue()))], capped=False)
-            self.run_categories(late, capped=False)
+                self.run_categories([("next_day", None, self.order_queue(self.next_day_queue()))], capped=False,
+                                    **mode)
+            self.run_categories(late, capped=False, **mode)
+            if defer:
+                self.run_deferred(main, next_day)
         except _QuotaStop:
             # Not the run's own budget: options are still built from what was found, and the result gets
             # google_quota_warning instead of BUDGET_WARNING ("increase the budget" would not help).
@@ -563,6 +582,21 @@ class _PlanningMixin:
             note = self.unsearched_note(plan)
             if note:
                 self.warnings.append(note)
+
+    def run_deferred(self, main: List[Tuple[str, Optional[float], List[Tuple[Any, Any, str]]]],
+                     next_day: bool) -> None:
+        """Last pass of a deferred-queue plan: the searches defer_search put off, with whatever budget is left.
+
+        They keep the order they were deferred in (their reasons are not asked again). Then the next-day queue
+        once more, for the connection airports that only these searches reached. It counts the flights of the
+        main categories alone, as the next-day pass of the undeferred plan does (it runs before the late
+        categories), so with enough budget both plans make the same set of searches."""
+        for label, group in itertools.groupby(list(self.deferred), key=lambda item: item[0]):
+            self.run_categories([(label, None, [item[1:] for item in group])], capped=False)
+        if next_day:
+            keys = {(frm[0].upper(), to[0].upper(), date) for _label, _share, queue in main
+                    for frm, to, date in queue}
+            self.run_categories([("next_day", None, self.order_queue(self.next_day_queue(keys)))], capped=False)
 
     def unsearched_note(self, plan: List[Tuple[str, Optional[float], List[Tuple[Any, Any, str]]]]) -> Optional[str]:
         """Turkish warning naming the categories and dates whose searches did not run (budget exhausted)."""
@@ -638,7 +672,7 @@ class _PlanningMixin:
             pairs += self.side_pairs(lambda a, oa, b, ob: not oa and a.iata in LCC_HUBS, dest_items=far_d)
         return pairs
 
-    def next_day_queue(self) -> List[Tuple[Any, Any, str]]:
+    def next_day_queue(self, only_keys: Optional[Set[Tuple[str, str, str]]] = None) -> List[Tuple[Any, Any, str]]:
         """Second flights of separate-ticket chains: connection airport -> destination on the next day.
 
         Only for connection airports (hubs and dest-side LCC candidates) where a flight of the depart
@@ -651,6 +685,8 @@ class _PlanningMixin:
         not spent on all ends of the first few airports. With a single endpoint the order is unchanged.
         The queue is a _QueueBlocks with one block per (date, endpoint) when there are several endpoints, so
         run_plan's known-bound sort keeps that order; with a single endpoint it is one block (sorted as a whole).
+
+        only_keys (run_deferred only): count a landing only when it comes from one of these searches.
         """
         if self.via or self.max_stops < 1:
             return []
@@ -663,8 +699,12 @@ class _PlanningMixin:
             nxt = _next_day(date)
             if self.arrive_by is not None and self.arrive_by.date() < datetime.strptime(nxt, DATE_FMT).date():
                 continue
-            landed = {flight.to for (day, _frm), flights in self.flight_index.items() if day == date
-                      for flight in flights}
+            if only_keys is None:
+                landed = {flight.to for (day, _frm), flights in self.flight_index.items() if day == date
+                          for flight in flights}
+            else:
+                landed = {flight.to for key, flights in self.flight_cache.items()
+                          if key[2] == date and key in only_keys for flight in flights}
             sources = [code for code in connect if code in landed and code not in dest_codes]
             # Overnight ground into a far origin candidate: its flights leave the next morning
             sources += [ap.iata for ap, _km in self.origin_far]

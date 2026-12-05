@@ -66,6 +66,24 @@ Algorithm
    A third pass, only when budget remains, searches the next-day second flight (step 4). The
    side_extra category (C6, extra near airports) runs last, after the next-day pass, so it never takes
    budget from C2-C5. When the budget runs out, the warning names the categories and dates not searched.
+   Deferred queue (O-9; off by default: RouteEngine(defer_queue=True) or TRAVELPLAN_DEFER_QUEUE=1; automatic
+   mode only, never the direct category). The queues are still fixed before the first search, but each search
+   is looked at again when its turn comes, with what the earlier searches and the ground lookups returned
+   (_Run.defer_reason; the two questions are the source-independent helpers.reachable and helpers.lower_bound):
+   - no ground connection: an end of the search is an airport reached by ground (side, extra or far
+     candidate) and the ground lookup origin -> airport, or airport -> destination, found nothing;
+   - first leg: the search leaves a connection airport (a hub; a next-day second flight) and every planned
+     first leg into that airport was searched without a flight landing there;
+   - bound: it leaves a connection airport and the lower bound of its chains (cheapest flight landing there
+     + the leg's calendar minimum + the cheapest real ground fare on from its arrival airport) is above
+     DEFER_BOUND_MARGIN (1.3) x the best option score found so far.
+   Such a search is deferred, not pruned: it takes no budget and no share in its pass, and a last pass after
+   the side_extra category searches the deferred ones in the order they were deferred, then builds the
+   next-day queue once more. With enough budget the same set of searches runs as with the switch off; only
+   the order differs. An undecided case (a first leg still ahead in the queue, an unknown price) never defers.
+   With parallel searches a second leg is not reserved into the batch that holds its first leg: that batch
+   runs first. Trace counters: deferred_searches, deferred_searched_later, deferred_unsearched,
+   deferred_no_ground / deferred_first_leg / deferred_bound, defer_ground_lookups.
 
 3. Ground. Ground legs come from find_ground. Pure ground origin -> destination is allowed when
    ground_distance_km <= 700.
@@ -155,10 +173,12 @@ so imports and patches through the package keep working. Dependencies go one way
 - ``constants``  limits, budget shares, thresholds, badge / warning texts, CATEGORY_NAMES, LCC_HUBS, the
                  package logger and ``_package()`` (see below).
 - ``timeutil``   small text helpers, transfer labels, time zones (UTC instants, local wall-clock text).
-- ``helpers``    stateless helpers: side scores, option keys, ground segment prices, ``_supports_kwarg``.
+- ``helpers``    stateless helpers: side scores, option keys, ground segment prices, ``_supports_kwarg``; the
+                 deferred queue's source-independent ``Link``, ``reachable`` and ``lower_bound``.
 - ``models``     records (_Place, _Flight, _Leg, _State), flight card parsing, leg serialisation,
                  _FallbackCosts, _BudgetStop.
-- ``candidates`` _CandidatesMixin: step 1 (resolve, side / far candidates, hubs, fixed waypoints).
+- ``candidates`` _CandidatesMixin: step 1 (resolve, side / far candidates, hubs, fixed waypoints), and whether
+                 a candidate or a connection airport is reached at all (the deferred queue's ``defer_reason``).
 - ``planning``   _PlanningMixin: step 2 (flight searches, calendar pruning, categories and queues).
 - ``chains``     _ChainsMixin: steps 3-4 (transfers, stays, ground segments, ranking penalty, ``dfs``).
 - ``run``        _Run, the state of one search; its methods come from the three mixins above.
@@ -227,6 +247,8 @@ from .constants import (  # noqa: F401
     DATETIME_FMT,
     DATE_FMT,
     DEDUPE_TOTAL_TOLERANCE,
+    DEFER_BOUND_MARGIN,
+    DEFER_QUEUE_ENV,
     DEST_SIDE_KEEP,
     EXTRA_SIDE_KEEP,
     FALLBACK_ISLAND_AIRPORTS,
@@ -294,6 +316,7 @@ from .timeutil import (  # noqa: F401
     departure_date_warning,
 )
 from .helpers import (  # noqa: F401
+    Link,
     _SUPPORTS_KWARG_CACHE,
     _estimated_ground_legs,
     _far_tier,
@@ -311,6 +334,9 @@ from .helpers import (  # noqa: F401
     _supports_kwarg,
     _totals_close,
     _transfer_price_is_estimated,
+    defer_queue_enabled,
+    lower_bound,
+    reachable,
 )
 from .models import (  # noqa: F401
     _BudgetStop,

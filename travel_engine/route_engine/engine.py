@@ -12,6 +12,7 @@ from travel_engine.trace import SearchTrace
 from travel_engine.journey_common import DEFAULT_TIME_VALUE_TRY_PER_HOUR
 
 from .constants import DATETIME_FMT, DATE_FMT, MAX_STOPS_LIMIT
+from .helpers import defer_queue_enabled
 from .models import _FallbackCosts
 from .run import _Run
 from .options import _OptionsMixin, _finish_trace, _provider_stats
@@ -26,7 +27,8 @@ class RouteEngine(_OptionsMixin):
                  origin_radius_km: float = 300, dest_radius_km: float = 350,
                  max_parallel_searches: Optional[int] = None,
                  hotel_provider: Any = None,
-                 observations: Any = None):
+                 observations: Any = None,
+                 defer_queue: Optional[bool] = None):
         self.flight_provider = flight_provider
         self.ground_provider = ground_provider
         self.airport_db = airport_db or AirportDB.load_default()
@@ -38,6 +40,12 @@ class RouteEngine(_OptionsMixin):
         self.max_parallel_searches = max_parallel_searches
         self.hotel_provider = hotel_provider
         self.observations = observations
+        # Deferred queue (O-9). None: the TRAVELPLAN_DEFER_QUEUE environment variable decides at every search
+        # (off unless it is 1 / true / yes); True / False: fixed for this engine.
+        self.defer_queue = defer_queue
+
+    def _defer_queue(self) -> bool:
+        return defer_queue_enabled() if self.defer_queue is None else bool(self.defer_queue)
 
     def _concurrency(self) -> int:
         if self.max_parallel_searches is not None:
@@ -110,6 +118,7 @@ class RouteEngine(_OptionsMixin):
             ground_stats_start=ground_stats_start,
             via_on_date_input=via_on_date,
             schengen_single_entry=bool(schengen_single_entry),
+            defer=self._defer_queue(),
         )
         run.warnings.extend(warnings)
         with run.phase("setup"):

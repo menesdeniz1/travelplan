@@ -43,6 +43,12 @@ LCC_SIDE_KM = 450.0
 # of its route on that date is above this multiple of the best option's score found so far. The score of
 # any chain is at least the price of each of its flights, so the bound alone already needs a factor of 1.0.
 CALENDAR_PRUNE_MARGIN = 1.3
+# Deferred queue (O-9, off by default; see _Run.defer_reason). The switch: RouteEngine(defer_queue=...) or this
+# environment variable. A connection's second leg is deferred (searched last, never dropped) when the lower
+# bound of its chains is above this multiple of the best option's score found so far. The same factor as the
+# calendar pruning: a chain above it cannot be the best or the cheapest option, and deferring is the weaker act.
+DEFER_QUEUE_ENV = "TRAVELPLAN_DEFER_QUEUE"
+DEFER_BOUND_MARGIN = 1.3
 SIDE_NEAR_FACTOR = 1.3
 BUDGET_SHARE_LCC_DEST = 0.40
 BUDGET_SHARE_LCC_ORIGIN = 0.15
