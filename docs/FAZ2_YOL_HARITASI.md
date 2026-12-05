@@ -134,7 +134,7 @@ Durum: Türkiye için kuruldu ve ölçüldü ([MOTIS_KURULUM.md](MOTIS_KURULUM.m
 
 ### F2-7 Aynı gün kayıt ve karşılaştırma
 
-Önce yapılacaklar ([OPTIMIZASYON_YOL_HARITASI.md](OPTIMIZASYON_YOL_HARITASI.md)): O-1 (altın ölçüt; kapı bu ölçüte dayanıyor), O-2 (kota reddi görünür), O-4 (yanlış çözülen havalimanı) ve O-9 (ertelemeli kuyruk). O-9'un yeniden kaydı bu kayıtla birleştirilir; böylece Google sayfası bir kez harcanır ve iki kaynak aynı algoritmayla karşılaştırılır.
+Önce yapılacaklar ([OPTIMIZASYON_YOL_HARITASI.md](OPTIMIZASYON_YOL_HARITASI.md)): O-1 (altın ölçüt; kapı bu ölçüte dayanıyor), O-2 (kota reddi görünür), O-4 (yanlış çözülen havalimanı) ve O-9 (ertelemeli kuyruk). **Dördünün de kodu tamamlandı** (5 Aralık 2026); O-9 anahtar arkasında ve varsayılan kapalı, kayıtta `TRAVELPLAN_DEFER_QUEUE=1` ile açılır. O-9'un yeniden kaydı bu kayıtla birleştirilir; böylece Google sayfası bir kez harcanır ve iki kaynak aynı algoritmayla karşılaştırılır.
 
 - **Ön koşul:** F2-5, S2 (canlı anahtar), S3, S4, S5.
 - **İçerik:** `scripts/golden_record.py --source google|licensed`; kasetler `tests/golden/<senaryo>/` ve `tests/golden/<senaryo>_licensed/`. `scripts/compare_sources.py` her senaryo için: iki kaynağın en iyi toplamı, fark (₺ ve %), isabet, süre, Duffel sorgu sayısı, Google'da olup lisanslıda olmayan havayolları. Çıktı `docs/FAZ2_KAPI_RAPORU.md`.

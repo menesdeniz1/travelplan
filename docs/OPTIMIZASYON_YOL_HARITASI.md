@@ -20,6 +20,46 @@ Tek kullanıcılı kullanımda **veritabanı, disk, arayüz dosyaları ve JSON t
 | Test takımı | 74 sn; 19 sn'si beş testte |
 | Depo (`.motis` hariç) | 22 MB |
 
+## Durum (5 Aralık 2026 akşamı)
+
+Onay ya da anahtar gerektirmeyen paketlerin tamamı yapıldı ve `main`'e birleşti. Her biri ayrı PR; önemli değişiklikler bağımsız incelemeden geçti ve incelemenin bulduğu hatalar birleştirmeden önce düzeltildi.
+
+| # | Durum | PR | Ölçülen sonuç |
+|---|---|---|---|
+| O-1 | Bitti | 33 | Puan isabeti 4/4 (eski ölçütte 3/4); en ucuz isabeti 3/4, `lon_vie` farkı %4,42 ayrı alanda |
+| O-2 | Bitti | 37 | Kota reddinde motorun harcadığı bütçe 20 → 0; ayrı kota uyarısı; takip durumu `quota`. Ret önceliğe göre sayılır (takibin reddi kullanıcı aramasını durdurmaz) |
+| O-3 | Bitti | 39 | Üç eşzamanlı özdeş arama 3 → 1 kazıma; ikinci gezi araması beklemeden 429 "meşgul" |
+| O-4 | Bitti | 37 | Kasetlerdeki üç yanlış ATH yanıtı `wrong_place`; kart döndüren diğer 89 kaset etkilenmez; önbelleğe yazılmaz |
+| O-5 | Bitti | 39 | Adil takip sırası (art arda iki taramada ilk taranan hep değişir); sayaçlar açılışta günlükten dolar; yuva zaman aşımında birim iade edilir |
+| O-6 | Bitti | 35 | Test takımı 74 sn → ~50 sn; obilet testleri 7,4 → 0,5 sn; yan havalimanı testi 11,4 → 0,4 sn; CI'da pip ve Playwright önbelleği |
+| O-7 | Bitti | 34 | Beş önbellek 256 girişle sınırlı; kilit haritası kullanan kalmayınca boşalır |
+| O-8 | **Bekliyor** | – | Canlı deneme; sahibin onayı gerekir |
+| O-9 | Kod bitti, **varsayılan kapalı** | 40 | Anahtar: `TRAVELPLAN_DEFER_QUEUE=1`. Kasetlerde bütçe 20: denetimin saydığı boşa giden sorgular `ath_prg` 4 → 0, `ist_prg` 5 → 0, `lon_vie` 5 → 0; `lon_vie` en ucuzu bütçe 20'de bulunuyor (4950 → 4735). Varsayılanı açmak yeniden kayıt ister |
+| O-10 | Bitti | 36, 38 | `lon_vie` takvim çağrısı 507 → 237; iki depoda WAL; takvim kaydı tek işlemde |
+
+Hedeften sapmalar:
+
+- **O-6:** "3 sn üstü test yok" tutmadı: `test_each_submodule_imports_in_a_clean_process` ~4,5 sn (on alt modülü ayrı süreçte içe aktarıyor; paralel çalıştırılırsa ~1 sn). Toplam süre hedefi (≤ 60 sn) tuttu.
+- **O-10:** takvim çağrısı ≤ 212 olmadı (237): bellek anahtarı `max_age_secs` içeriyor (budama ile sıralama farklı tazelik ister) ve yalnız boş takvim bellekte tutuluyor (dolu takvim aynı arama içinde değişebiliyor).
+- **O-5:** sayaç doldurma bir alt sınırdır: yalnız Google Flights günlük satırları sayılır; Maps, Hotels ve hata sayfası yenilemeleri günlükte yok. Adil sıra bellekte tutulur, yeniden başlatmada kayıtlı sıradan başlar.
+- **O-9:** varış ucu için erteleme kararı verilmiyor. Karar yalnız zincir aramasının zaten soracağı kara sorgularıyla veriliyor (ek Maps sayfası sıfır); varış ucunda iniş saati bilinmeden "bağlantı yok" kanıtlanamıyor.
+
+### O-9'u varsayılan açmadan önce (yeniden kayıtta bakılacaklar)
+
+1. Anahtar açıkken altın test kasetlerle geçmiyor: sıra değişince kasette olmayan uçuş sorguları çıkıyor (`ath_prg` kaçak 110 → 124). Skor ve en ucuz isabeti 4/4, ama öne geçen sorguların çoğu boş döndüğü için bütçe 40'taki gerçek fayda ölçülemiyor.
+2. `ist_prg`'deki 55 "kara bağlantısı yok" ertelemesi büyük olasılıkla kaset artefaktı: yeniden oynatma anahtarı en erken kalkış saatini içermiyor ve İstanbul çıkışlı kara yanıtları yalnız 18:00 sonrası seferleri taşıyor. Canlıda gündüz seferi dönüyor mu bakılmalı.
+3. Londra çıkışlı kara yanıtları kasette 0 sefer (Açık soru 2); `lon_vie` ertelemeleri buna dayanıyor.
+4. Canlı izlerde `defer_ground_unused` 0 mı, `deferred_pruned` ne sıklıkta, `best_score` süresi (yoğun yapay veride anahtar açıkken `auto1` 1,0 → 2,8 sn).
+5. `DEFER_BOUND_MARGIN` (1,3) kalibre edilmedi; kasetlerde yalnız `ath_prg`'de tetikleniyor.
+
+### İşler sırasında bulunan, yapılmayan küçükler
+
+- `flixbus_provider._city_cache`, `trenitalia_provider._location_cache` ve `_can_resolve_cache` da sınırsız (anahtarları yer adı; büyüme yavaş). Aynı `bounded_cache.remember` ile sınırlanabilir.
+- `ObiletFromPrices.reset_shared_state()` `_SHARED`'i yeni nesneye bağlıyor; `obilet_schedule` eskisini tutmaya devam ediyor, sıfırlamadan sonra iki sağlayıcı aynı hız sınırını paylaşmıyor.
+- `ARCHITECTURE.md` §7.1 madde 6 hata sayfası yenilemesinin kota birimi almadığını söylüyor; kod alıyor.
+- Doğrulanmamış gözlem: otomatik kipte bir aday havalimanına inip aynı havalimanından yeniden uçan zincir (kalış yoksa) kurulmuyor gibi; öyleyse ertesi gün sorgularının bir kısmı kapalı kipte de boşa gidiyor olabilir.
+- Replay anahtarı `earliest_dep_time` içermiyor (yukarıdaki 2. madde); sonraki kayıtta eklenmesi değerlendirilmeli.
+
 ## Bulgular
 
 ### Doğruluk ve görünürlük (hız değil, yanlış sonuç)
@@ -114,4 +154,4 @@ Her paket ayrı PR; "bitti" ölçütü komutla doğrulanır. Sıra önemlidir.
 2. **Londra çıkışlı tüm kara yanıtları kasette 0 sefer.** Gerçek durum mu, kayıt anında kara kaynaklarının Londra'yı çözememesi mi bilinmiyor; O-9'un yan aday kazancının büyüklüğünü etkiler.
 3. **"Kod + ad" sorgu biçiminin Google'da doğru çözüldüğü gösterilmedi.** Yalnız ad kullanmak, çok havalimanlı şehirde tek havalimanı kesinliğini (CIA, BGY, STN) kaybettirir.
 4. **Ölçülemeyenler:** canlı sayfa yükleme süresi, kara kaynaklarının yanıt süreleri, Chromium'un belleği, tarayıcıda arayüz çizim süresi, CI süreleri. Hepsi canlı çalıştırma ister.
-5. **Bir kararsız test:** 5 Aralık'taki tam koşulardan birinde tek bir test bir kez kırıldı, sonraki beş koşuda tekrarlanmadı; hangisi olduğu yakalanamadı.
+5. **Bir kararsız test:** 5 Aralık'taki tam koşulardan birinde tek bir test bir kez kırıldı, sonraki beş koşuda tekrarlanmadı; hangisi olduğu yakalanamadı. Paketler sırasında yapılan yirmiden fazla tam koşuda (yerel ve CI) yeniden görülmedi.
