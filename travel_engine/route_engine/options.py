@@ -15,9 +15,12 @@ from .constants import (
     BADGE_CHEAPEST,
     BADGE_FASTEST,
     BADGE_LOW_RISK,
+    BUDGET_WARNING,
     DATE_FMT,
     MAPS_BUDGET_WARNING,
     google_blocked_warning,
+    google_quota_warning,
+    google_wrong_place_warning,
     MAX_OPTIONS_PER_FLIGHT_SET,
     NEAR_MISS_MAX,
     NEAR_MISS_SAVING,
@@ -52,6 +55,13 @@ def _google_block_counts(run: "_Run") -> Tuple[int, int]:
         return max(0, int(end.get(key, 0) or 0) - int(start.get(key, 0) or 0))
 
     return diff("blocked"), diff("refused")
+
+
+def _google_wrong_place_count(run: "_Run") -> int:
+    """Flight searches since this run started where Google showed another place than the code sent."""
+    start = run.flight_stats_start or {}
+    end = _provider_stats(run.engine.flight_provider) if run.engine is not None else {}
+    return max(0, int(end.get("wrong_place", 0) or 0) - int(start.get("wrong_place", 0) or 0))
 
 
 def _finish_trace(run: "_Run") -> Dict[str, Any]:
@@ -92,6 +102,7 @@ def _finish_trace(run: "_Run") -> Dict[str, Any]:
     trace.set("google_page_secs", google_page_secs)
     trace.set("google_cache_hits", google_cache_hits)
     trace.set("google_blocked", google_blocked)
+    trace.set("google_quota_refused", int(run.quota_refused))
     trace.set("ground_source_calls", ground_source_calls)
     trace.set("ground_cache_hits", ground_cache_hits)
     trace.set("maps_searches", maps_searches)
@@ -392,6 +403,13 @@ class _OptionsMixin:
         blocked, refused = _google_block_counts(run)
         if blocked or refused:
             run.warnings.append(google_blocked_warning(blocked, refused))
+        wrong_place = _google_wrong_place_count(run)
+        if wrong_place:
+            run.warnings.append(google_wrong_place_warning(wrong_place))
+        if run.quota_refused:
+            # The page quota, not the run's budget, stopped the plan: "increase the budget" would be wrong advice
+            run.warnings[:] = [w for w in run.warnings if w != BUDGET_WARNING]
+            run.warnings.append(google_quota_warning(run.quota_refused))
         if not options and run.places:
             reason = run.no_option_reason()
             if reason:

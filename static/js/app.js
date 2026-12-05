@@ -3533,7 +3533,7 @@
           .map(([name, h]) => `${name}: ${groundStatusText(h)}`);
         tooltip = [`EUR/TRY: ${rate}${source}`, ...groundLines].join('\n');
         if (flights.last_status) {
-          const okStatus = flights.last_status === 'ok' || flights.last_status === 'no_flights';
+          const okStatus = ['ok', 'no_flights', 'wrong_place'].includes(flights.last_status);
           if (flights.healthy && okStatus) {
             state = 'ok';
             label = 'Uçuş verisi: çalışıyor';

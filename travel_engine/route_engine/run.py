@@ -44,6 +44,9 @@ class _Run(_CandidatesMixin, _PlanningMixin, _ChainsMixin):
 
     used: int = 0
     exhausted: bool = False
+    # Flight searches the Google page quota refused (provider stats "budget_refused"); not counted in `used`.
+    # The first refusal stops the plan (_QuotaStop) and the result gets google_quota_warning.
+    quota_refused: int = 0
     warnings: List[str] = field(default_factory=list)
     flight_cache: Dict[Tuple[str, str, str], List[_Flight]] = field(default_factory=dict)
     flight_index: Dict[Tuple[str, str], List[_Flight]] = field(default_factory=dict)

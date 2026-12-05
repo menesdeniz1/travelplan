@@ -29,7 +29,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from travel_engine.providers.base import FlightProvider
-from travel_engine.route_engine.constants import BUDGET_NOTE_PREFIX, BUDGET_WARNING
+from travel_engine.route_engine.constants import BUDGET_NOTE_PREFIX, BUDGET_WARNING, is_google_quota_warning
 from travel_engine.tour_explore import format_nights_line
 from travel_engine.trip_planner import ENGINE_MAX_RESULTS
 
@@ -964,10 +964,11 @@ def _engine_warnings(result: Dict[str, Any]) -> List[str]:
 
     The engine's own budget warning is dropped (the bot prints its own budget line once) and the
     "not searched because of the budget" note goes last, so they do not use up the limited places
-    that failures and blocks need. Otherwise the engine's order is kept.
+    that failures and blocks need. The Google page quota warning goes first: it explains why results are
+    missing. Otherwise the engine's order is kept.
     """
     warnings = [str(w) for w in (result.get("warnings") or []) if str(w) != BUDGET_WARNING]
-    warnings.sort(key=lambda w: w.startswith(BUDGET_NOTE_PREFIX))
+    warnings.sort(key=lambda w: 0 if is_google_quota_warning(w) else (2 if w.startswith(BUDGET_NOTE_PREFIX) else 1))
     return warnings
 
 

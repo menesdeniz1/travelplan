@@ -1037,6 +1037,51 @@ def classify_page(url: str, body_text: str, card_count: int, parsed_count: int) 
     return "empty_page"
 
 
+# "wrong_place": Google read an airport code as another place (live: "ATH" as Ath in Belgium, the cards went
+# Brussels -> Berlin). Neither a success (nothing is cached, the next search tries again) nor a failure: the
+# page was read correctly, so one wrong reading must not make the provider look broken.
+STATUS_WRONG_PLACE = "wrong_place"
+# A search is wrong_place when MORE than this share of its cards with readable airports start (or end) at
+# another airport than the code that was sent.
+WRONG_PLACE_SHARE = 0.5
+_CARD_AIRPORTS_RE = re.compile(r"^\s*([A-Z]{3})\s*➔\s*([A-Z]{3})\s*$")
+_QUERY_CODE_RE = re.compile(r"^[A-Z]{3}$")
+
+
+def _same_place_codes(code: str) -> frozenset:
+    """The airports that count as the place of a sent code: the code and the other airports of its metro
+    group (BRU asked, CRL shown is the same city), or the group of a city code (LON)."""
+    metro = CITY_CODES.get(code) or _metro_name(code)
+    if metro:
+        return frozenset(METRO_GROUPS.get(metro, ())) | {code}
+    return frozenset({code})
+
+
+def wrong_place_side(origin_query: str, destination_query: str, cards: List[Dict[str, Any]]) -> Optional[str]:
+    """"origin" or "destination" when most cards are at another place than that sent airport code, else None.
+
+    origin_query / destination_query are the texts sent to Google (_normalize_city): only an end sent as a
+    three-letter code is checked, never a city or metro name. Cards whose "airports" ("AAA ➔ BBB") cannot be
+    read do not count; without any readable card there is no check.
+    """
+    pairs = []
+    for card in cards or ():
+        match = _CARD_AIRPORTS_RE.match(str(card.get("airports") or "")) if isinstance(card, dict) else None
+        if match:
+            pairs.append(match.groups())
+    if not pairs:
+        return None
+    for side, query, index in (("origin", origin_query, 0), ("destination", destination_query, 1)):
+        code = (query or "").strip()
+        if not _QUERY_CODE_RE.match(code):
+            continue
+        accepted = _same_place_codes(code)
+        wrong = sum(1 for pair in pairs if pair[index] not in accepted)
+        if wrong > WRONG_PLACE_SHARE * len(pairs):
+            return side
+    return None
+
+
 # Seconds between two Google Flights page loads of this process (TRAVELPLAN_GOOGLE_MIN_INTERVAL overrides).
 # 2 s got the scraper blocked after 10 pages in 70 s (2026-12-04); 5-6 s is closer to a person clicking.
 DEFAULT_MIN_INTERVAL_SECS = 5.0
@@ -1067,6 +1112,11 @@ class GoogleFlightsProvider:
     _stats_failed = 0
     _stats_refused = 0      # live searches refused while a block cooldown was running
     _stats_reloads = 0      # error-page reloads (each also counted in page_loads)
+    _stats_budget_refused = 0  # live searches refused by the Google page quota (google_budget)
+    # The same refusals per google_budget priority ("interactive", "watch", "prefetch"): the quota refuses
+    # per priority, so a caller looks only at its own priority's count.
+    _stats_budget_refused_by_priority: Dict[str, int] = {}
+    _stats_wrong_place = 0  # searches whose cards were at another place than the sent airport code
     _page_history: deque = deque(maxlen=5000)
     _threshold_alert_active: bool = False
     _threshold_callbacks: List[Callable[[str, Dict[str, Any]], None]] = []
@@ -1122,6 +1172,9 @@ class GoogleFlightsProvider:
             GoogleFlightsProvider._stats_failed = 0
             GoogleFlightsProvider._stats_refused = 0
             GoogleFlightsProvider._stats_reloads = 0
+            GoogleFlightsProvider._stats_budget_refused = 0
+            GoogleFlightsProvider._stats_budget_refused_by_priority = {}
+            GoogleFlightsProvider._stats_wrong_place = 0
             GoogleFlightsProvider._page_history.clear()
             GoogleFlightsProvider._threshold_alert_active = False
             GoogleFlightsProvider._threshold_callbacks.clear()
@@ -1236,6 +1289,9 @@ class GoogleFlightsProvider:
                 "failed": cls._stats_failed,
                 "refused": cls._stats_refused,
                 "reloads": cls._stats_reloads,
+                "budget_refused": cls._stats_budget_refused,
+                "budget_refused_by_priority": dict(cls._stats_budget_refused_by_priority),
+                "wrong_place": cls._stats_wrong_place,
             }
 
     @classmethod
@@ -1280,6 +1336,9 @@ class GoogleFlightsProvider:
                 "failed": GoogleFlightsProvider._stats_failed,
                 "refused": GoogleFlightsProvider._stats_refused,
                 "reloads": GoogleFlightsProvider._stats_reloads,
+                "budget_refused": GoogleFlightsProvider._stats_budget_refused,
+                "budget_refused_by_priority": dict(GoogleFlightsProvider._stats_budget_refused_by_priority),
+                "wrong_place": GoogleFlightsProvider._stats_wrong_place,
             }
         return {
             "healthy": failures < UNHEALTHY_AFTER,
@@ -1322,6 +1381,9 @@ class GoogleFlightsProvider:
         if status in FAILURE_STATUSES:
             with GoogleFlightsProvider._shared_lock:
                 GoogleFlightsProvider._stats_failed += 1
+        if status == STATUS_WRONG_PLACE:
+            with GoogleFlightsProvider._shared_lock:
+                GoogleFlightsProvider._stats_wrong_place += 1
         with self._health_lock:
             self.last_search_status = {
                 "status": status,
@@ -1569,6 +1631,11 @@ class GoogleFlightsProvider:
         priority = get_current_priority()
         if not get_google_budget().take(priority):
             logger.warning("Google Flights budget exhausted for priority %s (%s -> %s)", priority, origin, destination)
+            # Counted apart from blocks: the caller tells "quota full, try later" from "no flights" by it.
+            with GoogleFlightsProvider._shared_lock:
+                GoogleFlightsProvider._stats_budget_refused += 1
+                by_priority = GoogleFlightsProvider._stats_budget_refused_by_priority
+                by_priority[priority] = by_priority.get(priority, 0) + 1
             self._finish_search(meta, "budget_exhausted", 0, None, "budget_exhausted")
             return raw_results
 
@@ -1603,8 +1670,21 @@ class GoogleFlightsProvider:
 
         # Clean and Filter Outliers
         filtered_results = self._filter_and_rank(raw_results)
-        min_price = min((f["total_price_try"] for f in filtered_results), default=None)
         detail = error_detail or f"cards={card_count} parsed={len(raw_results)} url={page_url.split('?')[0][:120]}"
+        wrong_side = wrong_place_side(norm_orig_query, norm_dest_query, raw_results) if status == "ok" else None
+        if wrong_side is not None:
+            # Google showed another place than the code sent: no flights of the asked route, nothing cached
+            # (not even this page's calendar), so the next search reads the page again.
+            logger.warning("Google Flights showed another place for %s (%s -> %s on %s); result dropped",
+                           wrong_side, norm_orig_query, norm_dest_query, departure_date)
+            status = STATUS_WRONG_PLACE
+            detail = f"wrong_place={wrong_side} {detail}"
+            filtered_results = []
+            if state.get("calendar"):
+                with self._cache_lock:
+                    self.calendar_cache.pop(cal_key, None)
+                state["calendar"] = {}
+        min_price = min((f["total_price_try"] for f in filtered_results), default=None)
         # A page was really opened here: its read time (seconds) feeds the block / empty-page rate metrics.
         self._finish_search(meta, status, len(filtered_results), min_price, detail, duration=duration)
 
