@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from travel_engine import airports as _airports
 from travel_engine.airports import Airport, haversine_km
+from travel_engine.google_budget import get_current_priority
 
 from .constants import (
     BUDGET_SHARE_FAR_SIDE,
@@ -41,8 +42,13 @@ class _QuotaStop(_BudgetStop):
     A _BudgetStop subclass, so a caller that only knows _BudgetStop still stops."""
 
 
-def _budget_refused(provider: Any) -> Optional[int]:
-    """The provider's count of searches refused by the page quota, or None when it does not report one."""
+def quota_refusals(provider: Any, priority: str) -> Optional[int]:
+    """The provider's count of searches the Google page quota refused for `priority`, or None when unknown.
+
+    The quota refuses per priority (google_budget: background priorities stop earlier than interactive),
+    so a caller looks only at the priority it runs with: "budget_refused_by_priority"[priority]. A provider
+    without the per-priority counts falls back to the total "budget_refused"; without that it reports none.
+    """
     getter = getattr(provider, "stats", None)
     if not callable(getter):
         return None
@@ -50,12 +56,17 @@ def _budget_refused(provider: Any) -> Optional[int]:
         stats = getter()
     except Exception:
         return None
-    if not isinstance(stats, dict) or "budget_refused" not in stats:
+    if not isinstance(stats, dict):
         return None
     try:
-        return int(stats.get("budget_refused") or 0)
+        by_priority = stats.get("budget_refused_by_priority")
+        if isinstance(by_priority, dict):
+            return int(by_priority.get(priority, 0) or 0)
+        if "budget_refused" in stats:
+            return int(stats.get("budget_refused") or 0)
     except (TypeError, ValueError):
         return None
+    return None
 
 
 class _QueueBlocks(list):
@@ -179,27 +190,33 @@ class _PlanningMixin:
         Results are ingested in the order of ``items`` whatever order the searches finish in, so the
         plan (and so the result) does not depend on timing.
 
-        Searches the Google page quota refused (provider stats "budget_refused" went up) are given back to
-        the run's budget, counted in quota_refused, and stop the plan (_QuotaStop) after this batch is
-        ingested: every further search would be refused too. A provider without that counter keeps the
-        old behaviour.
+        Searches the Google page quota refused for this run's priority (provider stats
+        "budget_refused_by_priority", see quota_refusals) are given back to the run's budget, counted in
+        quota_refused, and stop the plan (_QuotaStop) after this batch is ingested: every further search
+        would be refused too. A provider without that counter keeps the old behaviour.
         """
-        refused_before = _budget_refused(self.engine.flight_provider)
+        priority = get_current_priority()
+        refused_before = quota_refusals(self.engine.flight_provider, priority)
         if len(items) > 1 and self.concurrency > 1:
             workers = min(self.concurrency, len(items))
+            # One copy of the caller's context per search (a context cannot be entered by two threads at
+            # once), taken here on the planning thread so the searches run with the caller's priority.
+            contexts = [contextvars.copy_context() for _ in items]
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="route-flight") as pool:
-                def _run_with_ctx(item):
-                    ctx = contextvars.copy_context()
+                def _run_with_ctx(pair):
+                    ctx, item = pair
                     return ctx.run(self.fetch, *item)
-                fetched = list(pool.map(_run_with_ctx, items))
+                fetched = list(pool.map(_run_with_ctx, zip(contexts, items)))
         else:
             fetched = [self.fetch(*item) for item in items]
         refused = 0
         if refused_before is not None:
-            refused_after = _budget_refused(self.engine.flight_provider)
+            refused_after = quota_refusals(self.engine.flight_provider, priority)
             if refused_after is not None and refused_after > refused_before:
-                # The counter is process-wide: a refusal of another search (e.g. the tracker) may fall into
-                # this window. Only a search that came back empty without an error can have been refused.
+                # Only refusals of this run's priority count: the quota refuses background priorities
+                # (tracker) before interactive ones. The count is still process-wide per priority, so another
+                # search of the same priority may fall into this window: only a search that came back empty
+                # without an error can have been refused.
                 empty = sum(1 for raw, error in fetched if not raw and error is None)
                 refused = min(refused_after - refused_before, empty)
         for (frm, to, date), (raw, error) in zip(items, fetched):

@@ -26,7 +26,9 @@ from .geo_clusters import GeoClusterRegistry
 from .providers.rail_bus_provider import RailBusProvider
 from .providers.base import FlightProvider, GroundProvider
 from .providers.live_rail_provider import LiveRailProvider
+from .google_budget import get_current_priority
 from .route_engine.constants import is_google_quota_warning
+from .route_engine.planning import quota_refusals
 
 logger = logging.getLogger("DaemonTracker")
 
@@ -53,15 +55,9 @@ STATUS_QUOTA = "quota"
 
 
 def _quota_refusals(provider: Any) -> Optional[int]:
-    """The flight provider's count of searches refused by the Google page quota (None: not reported)."""
-    getter = getattr(provider, "stats", None)
-    if not callable(getter):
-        return None
-    try:
-        stats = getter()
-        return int(stats["budget_refused"] or 0) if isinstance(stats, dict) and "budget_refused" in stats else None
-    except Exception:
-        return None
+    """The flight provider's count of searches the Google page quota refused for this scan's priority
+    (scan_watch runs with "watch"); None when not reported. Same rule as the route engine (quota_refusals)."""
+    return quota_refusals(provider, get_current_priority())
 
 
 # Process-wide: the "no trip planner" warning of the classic multimodal check is logged once.
