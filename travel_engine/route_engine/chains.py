@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import heapq
 import statistics
+from bisect import bisect_right
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -420,14 +421,15 @@ class _ChainsMixin:
         if not raw_segs:
             return 0
         base = datetime(int(query_date[:4]), int(query_date[5:7]), int(query_date[8:10]))
+        # Parse each departure clock once; the sorted unique minutes let the
+        # next service be found by binary search instead of a full rescan.
+        parsed = [(seg, _hhmm(seg.departure_time)) for seg in raw_segs]
         times: List[int] = sorted(set(
-            hh[0] * 60 + hh[1]
-            for hh in (_hhmm(seg.departure_time) for seg in raw_segs)
-            if hh is not None
+            hh[0] * 60 + hh[1] for _seg, hh in parsed if hh is not None
         ))
+        n_times = len(times)
         added = 0
-        for seg in raw_segs:
-            hhmm = _hhmm(seg.departure_time)
+        for seg, hhmm in parsed:
             if hhmm is None:
                 continue
             dep = _place_at_or_after(base, hhmm, src.tz, not_before)
@@ -449,9 +451,9 @@ class _ChainsMixin:
                 continue
 
             cur_m = hhmm[0] * 60 + hhmm[1]
-            later = [m for m in times if m > cur_m]
-            if later:
-                next_m = later[0]
+            pos = bisect_right(times, cur_m)
+            if pos < n_times:
+                next_m = times[pos]
                 diff_mins = next_m - cur_m
                 next_dep = dep + timedelta(minutes=diff_mins)
                 is_last_service = False

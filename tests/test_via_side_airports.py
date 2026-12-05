@@ -2,6 +2,7 @@
 
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, ".")
 
@@ -189,12 +190,16 @@ class TestViaSideAirports(unittest.TestCase):
         flights = BenchFlights(calendar=False)
         ground = BenchGround()
         engine = RouteEngine(flights, ground, airport_db=AirportDB.load_default(), max_parallel_searches=1)
-        engine.search(
-            "İstanbul", "Prag", ["2026-10-28"],
-            via_fixed=["Selanik", "Bratislava", "Viyana"],
-            min_stay_mins={"Selanik": 480, "Viyana": 600},
-            flight_search_budget=50,
-        )
+        # Every flight search is spent in the planning phase, before the chain search starts, so the
+        # chain search is cut short here: it only costs time (~11 s on the dense bench ground data)
+        # and cannot change which flights are searched.
+        with mock.patch("travel_engine.route_engine.MAX_DFS_STATES", 300):
+            engine.search(
+                "İstanbul", "Prag", ["2026-10-28"],
+                via_fixed=["Selanik", "Bratislava", "Viyana"],
+                min_stay_mins={"Selanik": 480, "Viyana": 600},
+                flight_search_budget=50,
+            )
         # Main searches: 1 direct + 5 segments + 6 rolled = 12 searches.
         # via_side searches must be capped at 4, so total searches == 16.
         self.assertLessEqual(len(flights.calls), 16)
