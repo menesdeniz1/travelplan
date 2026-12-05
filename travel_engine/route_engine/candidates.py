@@ -33,13 +33,9 @@ from .constants import (
     VIA_SIDE_KEEP,
     logger,
 )
-from .timeutil import _hm_text, _station_name, _wall_to_utc
-from .helpers import Link, _far_tier, _segment_price, _side_value, _sorted_airports, lower_bound, reachable
-from .models import _Place
-
-
-def _shift_day(date: str, days: int) -> str:
-    return (datetime.strptime(date, DATE_FMT) + timedelta(days=days)).strftime(DATE_FMT)
+from .timeutil import _station_name, _wall_to_utc
+from .helpers import Link, _far_tier, _next_day, _side_value, _sorted_airports, lower_bound, reachable
+from .models import _Place, _State
 
 
 class _CandidatesMixin:
@@ -494,19 +490,17 @@ class _CandidatesMixin:
 
     def index_plan(self, categories: Sequence[Tuple[str, Optional[float], Sequence[Tuple[Any, Any, str]]]]) -> None:
         """Before an automatic plan runs with the deferred queue: the planned searches by arrival airport (the
-        first legs of every connection), and the airports that hang on the origin / on the destination by
-        ground: the ground edges out of place 0 and into place 1 (side, extra and far candidates alike)."""
+        first legs of every connection), and the airports that hang on the origin by ground: the ground edges
+        out of place 0 (side, extra and far candidates alike)."""
         self._feeders = {}
         for _label, _share, queue in categories:
             for item in queue:
                 self._feeders.setdefault(self.end_code(item[1]), []).append(item)
         self._origin_cands = {self.places[idx].codes[0]: idx for idx, _km in self.edges.get(0, []) if idx > 1}
-        self._dest_cands = {self.places[idx].codes[0]: idx for idx, targets in self.edges.items()
-                            if idx > 1 and any(target == 1 for target, _km in targets)}
 
     def ground_link(self, src: _Place, dst: _Place, date_str: str, earliest_hm: Optional[str]) -> List[Any]:
-        """Ground segments src -> dst, asked only to decide a deferral. The answer is not left in ground_cache
-        (the ranking pools are built from it, and they must not depend on the switch): it waits in _link_cache
+        """ground_segments for a deferral decision (origin_link). The answer is not left in ground_cache (the
+        ranking pools are built from it, and they must not depend on the switch): it waits in _link_cache
         until the chain search asks for the same key (ground_segments), so the provider is asked once."""
         key = (src.ground_name, dst.ground_name, date_str, earliest_hm)
         if key in self.ground_cache:
@@ -518,75 +512,63 @@ class _CandidatesMixin:
         if key in self.ground_cache:
             self._link_cache[key] = (self.ground_cache.pop(key), self.real_filtered - before)
             self.real_filtered = before
-        self.count("defer_ground_lookups")
+            self.count("defer_ground_lookups")
         return segments
 
-    @staticmethod
-    def segments_link(segments: Sequence[Any]) -> Link:
-        """A ground answer as a Link: its price is known only when every segment has a real (not estimated) fare."""
-        prices = [None if getattr(seg, "price_is_estimated", False) else _segment_price(seg) for seg in segments]
-        known = bool(prices) and all(price is not None for price in prices)
-        return Link(True, len(segments), min(prices) if known else None)
+    def onward_days(self, time: datetime, code: str) -> List[str]:
+        """Search days of the flights a chain can take out of airport ``code`` when it stands there at ``time``:
+        the chain search's own rule (lookup_days), asked for a state at that airport."""
+        return self.lookup_days(_State(("a", code), time, (), 1, 0, False, ()), "", self.airport_tz(code))
 
     def origin_link(self, idx: int, date: str) -> Link:
-        """The ground connection origin -> candidate place ``idx`` for a flight that leaves it on ``date``: the
-        ground leg runs on that day or, when that is a depart date too, the day before (an overnight leg; see
-        next_day_queue). The query is the one the chain search makes from the origin (take_ground), so it is
-        no extra call. Unknown (never "no connection") when depart_after leaves no day to ask about."""
-        origin, cand = self.places[0], self.places[idx]
-        asked = False
-        segments: List[Any] = []
-        for day in (date, _shift_day(date, -1)):
-            if day not in self.dates:
-                continue
-            earliest = None
-            if self.depart_after is not None:
-                gap = (self.depart_after.date() - datetime.strptime(day, DATE_FMT).date()).days
-                if gap > 0:
-                    continue
-                earliest = _hm_text(self.depart_after) if gap == 0 else None
-            asked = True
-            segments = self.ground_link(origin, cand, day, earliest)
-            if segments:
-                break
-        return self.segments_link(segments) if asked else Link(known=False)
+        """The ground connection origin -> candidate place ``idx`` for a flight search that leaves it on ``date``.
 
-    def dest_link(self, idx: int, date: str) -> Link:
-        """The ground connection candidate place ``idx`` -> destination after a flight that lands on ``date``.
-        A cached non-empty answer of the next day or of the day itself is used as it is (a far candidate has
-        one from far_candidates). Otherwise the next day is asked first (the chain search asks that key for
-        every flight that lands there, so it is no extra call), then the day itself."""
-        cand, dest = self.places[idx], self.places[1]
-        days = [_shift_day(date, 1), date]
-        if self.arrive_by is not None and self.arrive_by.date() < datetime.strptime(days[0], DATE_FMT).date():
-            days = [date]
-        for day in days:
-            key = (cand.ground_name, dest.ground_name, day, None)
-            cached = self.ground_cache.get(key) or self._link_cache.get(key, ([], 0))[0]
-            if cached:
-                return self.segments_link(cached)
-        segments: List[Any] = []
-        for day in days:
-            segments = self.ground_link(cand, dest, day, None)
-            if segments:
-                break
-        return self.segments_link(segments)
+        Decided by the chain search itself: for every depart date its first step (take_ground from the origin)
+        is run with the same queries, and a leg counts when the flights of ``date`` are among those the chain
+        would look up after it arrives (onward_days): the day it arrives and the next one, so an overnight leg
+        of two days before counts too. The final chain search asks every one of these queries again (it starts
+        from the origin on every depart date), so none of them is an extra provider call.
+        Unknown (never "no connection") when depart_after leaves no depart date to ask about."""
+        code = self.places[idx].codes[0]
+        start = _State(("p", 0), None, (), 0, 0, False, ())
+        asked: List[str] = []
+
+        def fetch(src: _Place, dst: _Place, date_str: str, earliest_hm: Optional[str]) -> List[Any]:
+            asked.append(date_str)
+            return self.ground_link(src, dst, date_str, earliest_hm)
+
+        # The day itself and the days just before it first: they answer most often, and the rest is not asked
+        for day in sorted(self.dates, key=lambda item: (item <= date, item), reverse=True):
+            states: List[_State] = []
+            self.take_ground(start, 0, idx, day, states, fetch=fetch)
+            found = sum(1 for state in states if date in self.onward_days(state.time, code))
+            if found:
+                return Link(True, found)
+        return Link(True, 0) if asked else Link(known=False)
 
     def flight_links(self, code: str, date: str, pending: Any = ()) -> Tuple[List[Link], bool]:
-        """(links, waiting): the ways to connection airport ``code`` for a flight that leaves it on ``date``.
+        """(links, waiting): the ways by air to airport ``code`` for a flight search that leaves it on ``date``.
 
-        One link for the flights found so far that land there (searched on that day or the day before), and one
-        per planned first leg into it (index_plan): asked when it was searched, ruled out by the calendar, or
-        leaves an origin candidate without a ground connection; unanswered while it is still ahead.
+        One link for the flights found so far that feed it, whatever day they were searched on: a flight
+        feeds when ``date`` is a day the chain search looks up after it lands (onward_days of its real arrival
+        time: the local day it lands and the next one). An airport that is also entered through its city (a
+        candidate place) gets one more day, because the airport -> city transfer can end after midnight.
+        One link per planned first leg into the airport (index_plan), on any day (where a flight lands is not
+        known before it is searched): asked when it was searched, ruled out by the calendar, or leaves an
+        origin candidate that cannot be reached; unanswered while it is still ahead.
         waiting: a first leg is reserved in the batch that has not run yet (``pending``)."""
-        days = (date, _shift_day(date, -1))
-        prices = [flight.price for (day, _frm), flights in self.flight_index.items() if day in days
-                  for flight in flights if flight.to == code]
+        by_city = code in self.target_by_code
+        prices: List[float] = []
+        for flights in self.flight_index.values():
+            for flight in flights:
+                if flight.to != code:
+                    continue
+                days = self.onward_days(flight.arr, code)
+                if date in days or (by_city and date == _next_day(days[-1])):
+                    prices.append(flight.price)
         links = [Link(True, len(prices), min(prices))] if prices else []
         waiting = False
         for frm, to, day in self._feeders.get(code, ()):
-            if day not in days:
-                continue
             key = (frm[0].upper(), to[0].upper(), day)
             if key in self.flight_cache or key in self.pruned:
                 links.append(Link(True, 0, None))
@@ -602,37 +584,38 @@ class _CandidatesMixin:
                      pending: Any = ()) -> Optional[str]:
         """Why this flight search should wait until every other search has run, or None to search it now.
 
-        "no_ground":  an end is a candidate reached by ground (side, extra, far) and the ground lookup found no
-                      connection: origin -> the departure airport, or the arrival airport -> destination.
+        "no_ground":  it leaves a candidate reached by ground from the origin (side, extra, far), the chain
+                      search's own ground queries find no leg that reaches its flights of this day
+                      (origin_link), and no flight lands there either.
         "first_leg":  it leaves a connection airport, and every first leg into that airport was searched (or
-                      ruled out) without a flight landing there.
-        "bound":      it leaves a connection airport, and the lower bound of its chains (cheapest flight landing
-                      there + the leg's calendar minimum + the cheapest real ground fare on from its arrival
-                      end; helpers.lower_bound) is above DEFER_BOUND_MARGIN x the best score found so far.
+                      ruled out) without a flight that feeds this day (flight_links).
+        "bound":      it leaves a connection airport, and the lower bound of its chains (the cheapest flight
+                      that feeds it + the leg's calendar minimum; helpers.lower_bound) is above
+                      DEFER_BOUND_MARGIN x the best score found so far.
         "wait":       the answer depends on a first leg reserved in the batch that has not run (defer_search
                       runs the batch and asks again).
-        Undecided cases (a first leg still ahead in the queue, an unknown price) never defer. A search that
-        leaves the origin's own airports is deferred only for its arrival end.
+        A decision rests only on what the chain search uses too; an undecided case (a first leg still ahead
+        in the queue, an unknown price) never defers. So nothing is decided on the arrival end: which ground
+        queries a chain makes there depends on when the flight lands, which is not known before the search,
+        and asking ahead would cost provider calls (Google Maps pages) the chain search may never make.
+        A search that leaves the origin's own airports is never deferred.
         """
-        origin, dest = self.places[0], self.places[1]
-        f_code, t_code = self.end_code(frm), self.end_code(to)
-        egress: List[Link] = []
-        t_idx = self._dest_cands.get(t_code)
-        if t_idx is not None and t_code not in dest.codes:
-            egress = [self.dest_link(t_idx, date)]
-            if reachable(egress) is False:
-                return "no_ground"
+        origin = self.places[0]
+        f_code = self.end_code(frm)
         if frm[0] == origin.search_name or f_code in origin.codes:
             return None
+        ground: List[Link] = []
         f_idx = self._origin_cands.get(f_code)
         if f_idx is not None:
-            return "no_ground" if reachable([self.origin_link(f_idx, date)]) is False else None
+            ground = [self.origin_link(f_idx, date)]
+            if reachable(ground) is not False:
+                return None
         access, waiting = self.flight_links(f_code, date, pending)
         if waiting:
             return "wait"
-        if reachable(access) is False:
-            return "first_leg"
-        bound = lower_bound(self.calendar_price(frm, to, date), access, egress)
+        if reachable(ground + access) is False:
+            return "no_ground" if f_idx is not None else "first_leg"
+        bound = lower_bound(self.calendar_price(frm, to, date), access)
         if bound > 0:
             best = self.best_score()
             if best is not None and bound > DEFER_BOUND_MARGIN * best:

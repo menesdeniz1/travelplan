@@ -512,7 +512,11 @@ class _ChainsMixin:
             ))
             added += 1
         return added
-    def take_ground(self, state: _State, idx: int, dest_idx: int, date: str, out: List[_State]) -> None:
+    def take_ground(self, state: _State, idx: int, dest_idx: int, date: str, out: List[_State],
+                    fetch: Any = None) -> None:
+        """``fetch`` (deferred queue only, see candidates.origin_link) replaces ground_segments, so a deferral
+        is decided by this very code: the same queries, the same departures and arrivals."""
+        fetch = fetch or self.ground_segments
         src, dst = self.places[idx], self.places[dest_idx]
         stay = self.stay_at_place(idx)
         # Clock times and dates of the query are local to the departure place
@@ -544,7 +548,7 @@ class _ChainsMixin:
             queries.append((date_str, OVERNIGHT_FROM_HM))
         seen = set()
         for query_date, query_hm in queries:
-            raw_segs = self.ground_segments(src, dst, query_date, query_hm)
+            raw_segs = fetch(src, dst, query_date, query_hm)
             self._append_ground_states(
                 state, raw_segs, src, dst, query_date, not_before,
                 dest_idx=dest_idx, dep_wp_idx=idx, stay_label=src.label, stay_mins=stay,

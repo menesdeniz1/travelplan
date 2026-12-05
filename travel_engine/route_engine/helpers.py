@@ -217,6 +217,8 @@ def lower_bound(leg_price: Optional[float] = None, access: Iterable[Link] = (),
     access: the ways to the leg's departure end; egress: the ways on from its arrival end. Each side adds its
     cheapest known price; a side without links, with an unanswered link or with an unpriced one adds 0, so the
     result never overstates. It is compared with the best total found so far (see _Run.defer_reason).
+    The caller must give a side every way a chain could take there, or leave the side out: the bound is only
+    as low as the cheapest link it is given.
     """
     own = float(leg_price) if leg_price is not None and math.isfinite(float(leg_price)) and leg_price > 0 else 0.0
     return own + _cheapest_link(access) + _cheapest_link(egress)

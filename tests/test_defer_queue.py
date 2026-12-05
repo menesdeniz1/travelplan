@@ -3,15 +3,21 @@
 Off (the default): the plan runs exactly as before; a reference copy of the old run_plan / run_categories
 (below) must make the same flight searches in the same order and give the same result.
 On (RouteEngine(defer_queue=True) or TRAVELPLAN_DEFER_QUEUE=1), automatic mode:
-a. a flight search to or from a candidate airport that has no ground connection is put off;
+a. a flight search from a candidate airport that the origin cannot reach by ground is put off;
 b. the second leg of a connection is put off when its first leg returned nothing, or is too expensive;
 c. putting off is not pruning: with enough budget the same set of searches runs, the deferred ones last.
+   One exception, calendar pruning: a deferred search meets the best score of the end of the plan, which may
+   have dropped far enough to prune it (DeferredPruneTests);
+d. a decision uses only what the chain search uses: the real arrival times decide which flights and ground
+   legs feed a search (WindowTests), and no ground query is made that the chain search would not make
+   (GroundCallTests), so nothing is decided on the arrival end of a search.
 No network: fake flight / ground providers and costs, real AirportDB and the real RouteEngine.
 """
 
 import json
 import os
 import unittest
+from dataclasses import replace
 from typing import Any, List, Set, Tuple
 from unittest import mock
 
@@ -21,6 +27,7 @@ from travel_engine.route_engine import RouteEngine
 from travel_engine.route_engine.constants import (
     BUDGET_NOTE_PREFIX,
     BUDGET_WARNING,
+    CALENDAR_PRUNE_MARGIN,
     DEFER_BOUND_MARGIN,
     DEFER_QUEUE_ENV,
     LATE_CATEGORIES,
@@ -31,13 +38,52 @@ from travel_engine.route_engine.models import _BudgetStop
 from travel_engine.route_engine.planning import _PlanningMixin, _QuotaStop
 
 NEXT = "2026-10-29"
+THIRD = "2026-10-30"
+FOURTH = "2026-10-31"
 DB = AirportDB.load_default()
 BIG = 500
+GROUND = dict(origin="Prag", destination="Atina")      # the ground scenario's search (ground_scenario)
 
 
-def build(table, segments=None, **engine_kwargs):
-    flights = FakeFlights(table)
-    ground = FakeGround(segments)
+class DatedGround(FakeGround):
+    """A timetable that differs from day to day: keyed by (from_place, to_place, date)."""
+
+    def find_ground(self, from_place, to_place, date_str, earliest_dep_time=None, from_coord=None,
+                    to_coord=None, max_results=6, max_road_km=700.0):
+        self.calls.append((from_place, to_place, date_str, earliest_dep_time))
+        items = [item for item in self.segments.get((from_place, to_place, date_str), [])
+                 if not (earliest_dep_time and item.departure_time < earliest_dep_time)]
+        return [replace(item, date=date_str) for item in items][:max_results]
+
+
+class MapsGround(FakeGround):
+    """Every lookup loads one Google Maps page of the search's budget (see rail_bus_provider.MapsBudget)."""
+
+    maps_budget_limit = 1000
+
+    def find_ground(self, from_place, to_place, date_str, earliest_dep_time=None, from_coord=None,
+                    to_coord=None, max_results=6, max_road_km=700.0, maps_budget=None):
+        if maps_budget is not None and not maps_budget.take():
+            self.calls.append((from_place, to_place, date_str, earliest_dep_time))
+            return []
+        return super().find_ground(from_place, to_place, date_str, earliest_dep_time, from_coord, to_coord,
+                                   max_results, max_road_km)
+
+
+class CalendarFlights(FakeFlights):
+    """FakeFlights with a price calendar: {(from, to): {date: price}}."""
+
+    def __init__(self, table, calendar):
+        super().__init__(table)
+        self.calendar = calendar
+
+    def get_calendar_prices(self, frm, to, trip_type="oneway", max_age_secs=None):
+        return dict(self.calendar.get((frm, to), {}))
+
+
+def build(table, segments=None, ground=None, flights=None, **engine_kwargs):
+    flights = FakeFlights(table) if flights is None else flights
+    ground = FakeGround(segments) if ground is None else ground
     engine = RouteEngine(flights, ground, airport_db=DB, costs=FakeCosts(), **engine_kwargs)
     return engine, flights, ground
 
@@ -47,7 +93,8 @@ def search(table, segments=None, budget=BIG, origin="Atina", destination="Prag",
     """Run a real search; returns (result, flight calls, the _Run, ground calls).
 
     defer_queue is explicit (False unless a test turns it on), so the tests do not depend on the
-    environment; None leaves the decision to TRAVELPLAN_DEFER_QUEUE (SwitchTests)."""
+    environment; None leaves the decision to TRAVELPLAN_DEFER_QUEUE (SwitchTests).
+    ground / flights: a provider to use instead of FakeGround(segments) / FakeFlights(table)."""
     runs = []
     real = _PlanningMixin.run_plan
 
@@ -158,8 +205,22 @@ def comparable(result):
 # ---------------------------------------------------------------- scenarios
 
 def ground_scenario():
-    """Atina -> Prag: the first destination-side candidate has a ground connection to Prag, the others none.
-    Every candidate has a flight from Athens, and so has the direct route."""
+    """Prag -> Atina (search it with **GROUND): the first origin-side candidate has a ground connection from
+    Prag, the others none. Every candidate has a flight to Athens, and so has the direct route."""
+    side = [code for code in probe(**GROUND)["origin_side"] if code != "PRG"]
+    assert len(side) >= 3, side
+    linked, unlinked = side[0], side[1:]
+    table = {("Prag", "Atina", DAY): [flight("Aegean", "09:00 – 11:00", 9000, "PRG ➔ ATH")]}
+    for code in side:
+        table[(code, "ATH", DAY)] = [flight("Ryanair", "15:00 – 18:00", 1000, f"{code} ➔ ATH")]
+    segments = {("Prag", city(linked)): [seg("Praha hl.n.", city(linked), hm, 240, 500)
+                                         for hm in ("06:00", "08:00", "19:00")]}
+    return table, segments, linked, unlinked
+
+
+def arrival_scenario():
+    """Atina -> Prag, the mirror image: the first destination-side candidate has a ground connection to Prag,
+    the others none. Every candidate has a flight from Athens, and so has the direct route."""
     side = [code for code in probe()["dest_side"] if code != "PRG"]
     assert len(side) >= 3, side
     linked, unlinked = side[0], side[1:]
@@ -263,7 +324,7 @@ class SwitchTests(unittest.TestCase):
         self.assertEqual(DEFER_QUEUE_ENV, "TRAVELPLAN_DEFER_QUEUE")
         self.assertFalse(defer_queue_enabled())
         table, segments, _linked, _unlinked = ground_scenario()
-        result, _calls, run, _ground = search(table, segments, defer_queue=None)
+        result, _calls, run, _ground = search(table, segments, defer_queue=None, **GROUND)
         self.assertFalse(run.defer)
         self.assertEqual(run.deferred, [])
         self.assertFalse([name for name in result["trace"]["counters"] if name.startswith("defer")])
@@ -275,16 +336,16 @@ class SwitchTests(unittest.TestCase):
                 os.environ[DEFER_QUEUE_ENV] = value
                 self.assertEqual(defer_queue_enabled(), expected)
                 table, segments, _linked, _unlinked = ground_scenario()
-                result, _calls, run, _ground = search(table, segments, defer_queue=None)
+                result, _calls, run, _ground = search(table, segments, defer_queue=None, **GROUND)
                 self.assertEqual(run.defer, expected)
                 self.assertEqual("deferred_searches" in result["trace"]["counters"], expected)
 
     def test_constructor_argument_wins_over_the_environment(self):
         table, segments, _linked, _unlinked = ground_scenario()
         os.environ[DEFER_QUEUE_ENV] = "1"
-        self.assertFalse(search(table, segments, defer_queue=False)[2].defer)
+        self.assertFalse(search(table, segments, defer_queue=False, **GROUND)[2].defer)
         os.environ[DEFER_QUEUE_ENV] = "0"
-        self.assertTrue(search(table, segments, defer_queue=True)[2].defer)
+        self.assertTrue(search(table, segments, defer_queue=True, **GROUND)[2].defer)
 
 
 # ---------------------------------------------------------------- off: exactly the old plan
@@ -294,8 +355,10 @@ class OffIsTheOldPlanTests(unittest.TestCase):
 
     def cases(self):
         ground_table, ground_segments, _linked, _unlinked = ground_scenario()
+        arrival_table, arrival_segments, _linked, _unlinked = arrival_scenario()
         hub_table, _good, _costly, _empty = hub_scenario()
-        yield "ground", dict(table=ground_table, segments=ground_segments)
+        yield "ground", dict(table=ground_table, segments=ground_segments, **GROUND)
+        yield "ground, arrival side", dict(table=arrival_table, segments=arrival_segments)
         yield "hubs", dict(table=hub_table)
         yield "hubs two stops", dict(table=hub_table, max_stops=2)
         yield "two dates", dict(table=hub_table, dates=(DAY, NEXT))
@@ -342,45 +405,47 @@ class NoGroundConnectionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.table, cls.segments, cls.linked, cls.unlinked = ground_scenario()
-        cls.off_result, cls.off_calls, _run, cls.off_ground = search(cls.table, cls.segments)
+        cls.off_result, cls.off_calls, _run, cls.off_ground = search(cls.table, cls.segments, **GROUND)
         cls.on_result, cls.on_calls, cls.on_run, cls.on_ground = search(cls.table, cls.segments,
-                                                                         defer_queue=True)
+                                                                         defer_queue=True, **GROUND)
 
-    def test_flights_to_candidates_without_ground_are_deferred(self):
+    def test_flights_from_candidates_without_ground_are_deferred(self):
         deferred = deferred_calls(self.on_run)
         for code in self.unlinked:
-            self.assertIn(("ATH", code, DAY), deferred)
-        self.assertNotIn(("ATH", self.linked, DAY), deferred)
-        self.assertNotIn(("Atina", "Prag", DAY), deferred)      # the direct category is never deferred
+            self.assertIn((code, "ATH", DAY), deferred)
+        self.assertNotIn((self.linked, "ATH", DAY), deferred)
+        self.assertNotIn(("Prag", "Atina", DAY), deferred)      # the direct category is never deferred
         counters = self.on_result["trace"]["counters"]
         self.assertEqual(counters["deferred_searches"], len(deferred))
         # The hubs of this scenario have no first leg at all: their second legs are deferred for that reason
         second_legs = [call for call in deferred if call[0] in self.on_run.hubs]
+        self.assertTrue(second_legs)
         self.assertEqual(counters["deferred_first_leg"], len(second_legs))
         self.assertEqual(counters["deferred_no_ground"], len(deferred) - len(second_legs))
         self.assertEqual(counters["deferred_bound"], 0)
 
-    def test_origin_side_candidates_without_ground_are_deferred_too(self):
-        """A search that leaves an airport reached by ground from the origin needs that ground connection."""
-        origin_codes = {"ATH"}
-        from_candidates = [call for call in self.off_calls if call[0] not in origin_codes | {"Atina"}
-                           and call[2] == DAY and call[0] not in self.on_run.hubs]
-        self.assertTrue(from_candidates, "the scenario should search from an origin-side candidate")
-        for call in from_candidates:
-            self.assertIn(call, deferred_calls(self.on_run))
+    def test_every_search_from_an_unreachable_candidate_is_deferred(self):
+        """Side, extra and far candidates alike: whatever leaves an airport the origin cannot reach."""
+        reachable_codes = {"PRG", "Prag", self.linked} | set(self.on_run.hubs)
+        from_candidates = [call for call in self.off_calls if call[0] not in reachable_codes and call[2] == DAY]
+        self.assertGreater(len(from_candidates), len(self.unlinked), "the scenario should search extra airports")
+        self.assertEqual(set(from_candidates), {call for call in deferred_calls(self.on_run)
+                                                if call[0] not in self.on_run.hubs})
 
     def test_small_budget_is_not_spent_on_them(self):
         # Exactly the budget of the searches that come before the deferred pass
         budget = min(self.on_calls.index(call) for call in deferred_calls(self.on_run))
-        _result, off_calls, _run, _ground = search(self.table, self.segments, budget=budget)
-        self.assertTrue(any(call[1] in self.unlinked for call in off_calls), "today it is spent on them")
-        result, on_calls, run, _ground = search(self.table, self.segments, budget=budget, defer_queue=True)
+        _result, off_calls, _run, _ground = search(self.table, self.segments, budget=budget, **GROUND)
+        self.assertTrue(set(off_calls) & set(deferred_calls(self.on_run)), "today it is spent on them")
+        result, on_calls, run, _ground = search(self.table, self.segments, budget=budget, defer_queue=True,
+                                                **GROUND)
         self.assertEqual(on_calls, self.on_calls[:budget])      # the budget went to the other searches
         self.assertFalse(set(on_calls) & set(deferred_calls(run)))
-        self.assertFalse(any(call[1] in self.unlinked for call in on_calls))
-        self.assertIn(("ATH", self.linked, DAY), on_calls)
+        self.assertFalse(any(call[0] in self.unlinked for call in on_calls))
+        self.assertIn((self.linked, "ATH", DAY), on_calls)
         counters = result["trace"]["counters"]
         self.assertEqual(counters["deferred_searched_later"], 0)
+        self.assertEqual(counters["deferred_pruned"], 0)
         self.assertEqual(counters["deferred_unsearched"], counters["deferred_searches"])
         self.assertTrue(result["budget_exhausted"])
         # What the budget left out is still reported, deferred searches included
@@ -393,34 +458,305 @@ class NoGroundConnectionTests(unittest.TestCase):
         self.assertEqual(same_day[-len(deferred):], deferred)   # after every other same-day search
         counters = self.on_result["trace"]["counters"]
         self.assertEqual(counters["deferred_searched_later"], len(deferred))
+        self.assertEqual(counters["deferred_pruned"], 0)
         self.assertEqual(counters["deferred_unsearched"], 0)
 
-    def test_large_budget_makes_the_same_searches_and_options(self):
+    def test_large_budget_without_calendar_pruning_makes_the_same_searches_and_options(self):
+        """No calendar is known here, so nothing is pruned: see DeferredPruneTests for the exception."""
         self.assertEqual(len(self.on_calls), len(set(self.on_calls)))
         self.assertEqual(set(self.on_calls), set(self.off_calls))
         self.assertNotEqual(self.on_calls, self.off_calls)      # only the order differs
         self.assertEqual(summary(self.on_result), summary(self.off_result))
         self.assertEqual(self.on_result["warnings"], self.off_result["warnings"])
 
+    def test_a_deferred_search_that_lands_at_a_connection_airport_starts_its_next_day_search(self):
+        """Two stops: candidate -> hub is searched in the last pass and lands at the hub. The undeferred plan
+        would have searched hub -> destination of the next day after it; the last pass does so too."""
+        candidates = probe(max_stops=2, **GROUND)
+        cand = next(code for code in candidates["origin_side"] if code != "PRG")
+        hub = candidates["hubs"][0]
+        table = {(cand, hub, DAY): [flight("Ryanair", "20:00 – 21:30", 500, f"{cand} ➔ {hub}")]}
+        _result, off_calls, _run, _ground = search(table, max_stops=2, **GROUND)
+        _result, on_calls, run, _ground = search(table, max_stops=2, defer_queue=True, **GROUND)
+        self.assertIn((cand, hub, DAY), deferred_calls(run))
+        self.assertIn((hub, "Atina", NEXT), off_calls)
+        self.assertIn((hub, "Atina", NEXT), on_calls)
+        self.assertEqual(len(on_calls), len(set(on_calls)))
+        self.assertEqual(set(on_calls), set(off_calls))
+
     def test_the_ground_answer_is_known_before_the_flight_search(self):
-        """The ground lookup of a candidate is made before any flight search to it could run."""
+        """The ground lookup of a candidate is made before any flight search from it could run."""
         engine, flights, ground = build(self.table, self.segments, defer_queue=True)
         seen = {}
         real = flights.search_flights
 
         def recording(origin="", destination="", departure_date="", **kwargs):
-            seen[(origin, destination)] = [call for call in ground.calls if call[0] == city(self.linked)]
+            seen[(origin, destination)] = [call for call in ground.calls if call[1] == city(self.linked)]
             return real(origin=origin, destination=destination, departure_date=departure_date, **kwargs)
 
         flights.search_flights = recording
-        engine.search("Atina", "Prag", [DAY], max_stops=1, flight_search_budget=BIG)
-        self.assertTrue(seen[("ATH", self.linked)], "no ground lookup before the flight search")
+        engine.search("Prag", "Atina", [DAY], max_stops=1, flight_search_budget=BIG)
+        self.assertTrue(seen[(self.linked, "ATH")], "no ground lookup before the flight search")
 
-    def test_a_deferral_lookup_is_not_asked_twice(self):
-        """The chain search takes the deferral's ground answer over instead of asking the provider again."""
-        self.assertEqual(len(self.on_ground), len(set(self.on_ground)))
-        self.assertGreater(self.on_result["trace"]["counters"]["defer_ground_lookups"], 0)
-        self.assertFalse(self.on_run._link_cache.keys() & self.on_run.ground_cache.keys())
+
+# ---------------------------------------------------------------- (d) no ground query of its own
+
+class GroundCallTests(unittest.TestCase):
+    """A deferral asks only the ground queries the chain search asks anyway (its first step, from the origin),
+    earlier. The provider gets the same calls, and the Google Maps budget of the search loads the same pages."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.table, cls.segments, cls.linked, cls.unlinked = ground_scenario()
+
+    def both(self, table=None, segments=None, **case):
+        table = self.table if table is None else table
+        segments = self.segments if segments is None else segments
+        return search(table, segments, **case), search(table, segments, defer_queue=True, **case)
+
+    def test_the_provider_gets_the_same_ground_calls(self):
+        for case in (dict(GROUND), dict(GROUND, max_stops=2), dict(GROUND, dates=(DAY, NEXT, THIRD))):
+            with self.subTest(**case):
+                (_res, _calls, _run, off_ground), (result, _calls, run, on_ground) = self.both(**case)
+                self.assertTrue(run.deferred)
+                self.assertEqual(len(on_ground), len(set(on_ground)))       # nothing is asked twice
+                self.assertEqual(sorted(on_ground, key=str), sorted(off_ground, key=str))
+                counters = result["trace"]["counters"]
+                self.assertGreater(counters["defer_ground_lookups"], 0)
+                self.assertEqual(counters["defer_ground_unused"], 0)
+                self.assertEqual(run._link_cache, {})                       # every early answer was taken over
+
+    def test_an_early_answer_waits_outside_the_ranking_pool_until_the_chain_search_asks(self):
+        """ground_cache feeds the ranking pools, which must not depend on the switch: an answer asked early
+        waits in _link_cache and moves over when the chain search asks for the same key."""
+        seen = []
+        real = _PlanningMixin.run_deferred
+
+        def spying(run, main, next_day):
+            seen.append((set(run._link_cache), set(run.ground_cache)))
+            return real(run, main, next_day)
+
+        with mock.patch.object(_PlanningMixin, "run_deferred", spying):
+            _result, _calls, run, _ground = search(self.table, self.segments, defer_queue=True, **GROUND)
+        waiting, pooled = seen[0]
+        self.assertTrue(waiting)
+        self.assertFalse(waiting & pooled)
+        self.assertEqual(run._link_cache, {})
+        self.assertLessEqual(waiting, set(run.ground_cache))
+
+    def test_no_search_is_decided_on_its_arrival_end(self):
+        """Atina -> Prag with destination-side candidates that have no ground on to Prag: which ground queries
+        a chain makes there depends on when its flight lands, so nothing is asked ahead and nothing deferred."""
+        table, segments, linked, unlinked = arrival_scenario()
+        (_res, off_calls, _run, off_ground), (result, on_calls, run, on_ground) = self.both(table, segments)
+        deferred = deferred_calls(run)
+        for code in [linked] + unlinked:
+            self.assertNotIn(("ATH", code, DAY), deferred)
+        self.assertFalse([call for call in deferred if call[0] in ("ATH", "Atina")])
+        self.assertEqual(sorted(on_ground, key=str), sorted(off_ground, key=str))
+        self.assertEqual(result["trace"]["counters"]["defer_ground_unused"], 0)
+        self.assertEqual(set(on_calls), set(off_calls))
+
+    def test_the_maps_budget_of_the_search_loads_the_same_pages(self):
+        """Every lookup costs a Maps page here: the deferred queue must not take pages from the chain search."""
+        for case in (dict(GROUND), dict(GROUND, dates=(DAY, NEXT))):
+            with self.subTest(**case):
+                off = search(self.table, ground=MapsGround(self.segments), **case)
+                on = search(self.table, ground=MapsGround(self.segments), defer_queue=True, **case)
+                self.assertTrue(on[2].deferred)
+                self.assertGreater(off[0]["trace"]["counters"]["maps_page_loads"], 0)
+                self.assertEqual(on[0]["trace"]["counters"]["maps_page_loads"],
+                                 off[0]["trace"]["counters"]["maps_page_loads"])
+                self.assertEqual(on[2].maps_budget.denied, 0)
+                self.assertEqual(summary(on[0]), summary(off[0]))
+
+    def test_a_flight_that_lands_at_an_origin_candidate_keeps_its_searches_in_place(self):
+        """Prag -> Viyana: BTS and KTW are candidates of both ends. Without ground from Prag a search out of
+        them waits, unless a flight landed there: whether a chain may fly on from it is the chain search's
+        business (a minimum stay allows it), so the search is not put off."""
+        table = {("PRG", "BTS", DAY): [flight("Ryanair", "06:00 – 07:00", 300, "PRG ➔ BTS")],
+                 ("BTS", "VIE", DAY): [flight("Ryanair", "12:00 – 13:00", 400, "BTS ➔ VIE")]}
+        case = dict(origin="Prag", destination="Viyana")
+        _result, off_calls, _run, _ground = search(table, **case)
+        _result, on_calls, run, _ground = search(table, defer_queue=True, **case)
+        self.assertLess(off_calls.index(("PRG", "KTW", DAY)), off_calls.index(("KTW", "VIE", DAY)))
+        deferred = deferred_calls(run)
+        self.assertNotIn(("BTS", "VIE", DAY), deferred)     # PRG -> BTS landed
+        self.assertIn(("KTW", "VIE", DAY), deferred)        # PRG -> KTW was searched and found nothing
+        self.assertIn(("BER", "VIE", DAY), deferred)        # no flight is planned into BER at all
+        self.assertEqual(set(on_calls), set(off_calls))
+        # BTS is entered through its city, and that transfer can end after midnight: the landing of the 28th
+        # counts for the 28th and the 29th (as at a hub) and for one day more
+        feeds = {day: reachable(run.flight_links("BTS", day)[0]) for day in (DAY, NEXT, THIRD, FOURTH)}
+        self.assertEqual(feeds, {DAY: True, NEXT: True, THIRD: True, FOURTH: False})
+
+
+# ---------------------------------------------------------------- (d) the days a flight or a ground leg feeds
+
+class WindowTests(unittest.TestCase):
+    """Which searches a flight or a ground leg feeds is decided by its real arrival time, with the chain
+    search's own rule (lookup_days: the local day it arrives and the next one), not by the day it was
+    searched on."""
+
+    def test_an_overnight_first_leg_feeds_the_second_leg_two_search_days_later(self):
+        """Prag -> ATH is searched on the 28th, leaves at 23:00 and lands on the 29th at 02:00: the chain search
+        takes ATH -> HER of the 30th after it (the day after it landed)."""
+        table = {
+            ("Prag", "CHQ", DAY): [flight("Aegean", "09:00 – 12:00", 9000, "PRG ➔ CHQ")],
+            ("Prag", "ATH", DAY): [flight("Wizz", "23:00 – 02:00", 300, "PRG ➔ ATH")],
+            ("ATH", "HER", THIRD): [flight("Ryanair", "12:00 – 13:00", 400, "ATH ➔ HER")],
+        }
+        case = dict(origin="Prag", destination="Girit", dates=(DAY, NEXT, THIRD))
+        key = ("ATH", "HER", THIRD)
+
+        def through_athens(result):
+            return [o for o in result["options"] if o["kind"] == "multi_flight" and o["stops"] == ["ATH"]]
+
+        off_result, off_calls, _run, _ground = search(table, **case)
+        on_result, on_calls, run, _ground = search(table, defer_queue=True, **case)
+        self.assertTrue(through_athens(off_result))
+        self.assertNotIn(key, deferred_calls(run))
+        self.assertTrue(through_athens(on_result))
+        self.assertEqual(set(on_calls), set(off_calls))
+        # The budget that reaches the second leg today reaches it with the deferred queue too
+        budget = off_calls.index(key) + 1
+        self.assertTrue(through_athens(search(table, budget=budget, **case)[0]))
+        tight_result, tight_calls, tight_run, _ground = search(table, budget=budget, defer_queue=True, **case)
+        self.assertIn(key, tight_calls)
+        self.assertTrue(through_athens(tight_result))
+        # Every first leg has run by now: the days the landing feeds are the two the chain search looks up
+        feeds = {day: reachable(run.flight_links("ATH", day)[0]) for day in (DAY, NEXT, THIRD, FOURTH)}
+        self.assertEqual(feeds, {DAY: False, NEXT: True, THIRD: True, FOURTH: False})
+        self.assertEqual(run.defer_reason(("ATH", "ATH"), ("HER", "HER"), DAY), "first_leg")
+        self.assertIsNone(run.defer_reason(("ATH", "ATH"), ("HER", "HER"), THIRD))
+
+    def test_the_bound_takes_the_cheapest_flight_that_feeds_the_search(self):
+        """Two first legs feed ATH -> HER of the 30th: a 60000 one of the 30th itself and a 300 one that left
+        on the 28th and landed on the 29th. The lower bound is built on the cheap one."""
+        table = {
+            ("Prag", "CHQ", DAY): [flight("Aegean", "09:00 – 12:00", 2000, "PRG ➔ CHQ")],
+            ("Prag", "ATH", DAY): [flight("Wizz", "23:00 – 02:00", 300, "PRG ➔ ATH")],
+            ("Prag", "ATH", THIRD): [flight("Wizz", "06:00 – 08:00", 60000, "PRG ➔ ATH")],
+            ("ATH", "HER", THIRD): [flight("Ryanair", "12:00 – 13:00", 400, "ATH ➔ HER")],
+        }
+        case = dict(origin="Prag", destination="Girit", dates=(DAY, NEXT, THIRD))
+        off_result, off_calls, _run, _ground = search(table, **case)
+        on_result, on_calls, run, _ground = search(table, defer_queue=True, **case)
+        best = off_result["options"][0]["score"]
+        self.assertGreater(60000, DEFER_BOUND_MARGIN * best)
+        self.assertNotIn(("ATH", "HER", THIRD), deferred_calls(run))
+        links, _waiting = run.flight_links("ATH", THIRD)
+        self.assertEqual((links[0].count, links[0].price), (2, 300.0))
+        self.assertIsNone(run.defer_reason(("ATH", "ATH"), ("HER", "HER"), THIRD))
+        # The day after, only the expensive landing of the 30th feeds: there the bound does defer
+        links, _waiting = run.flight_links("ATH", FOURTH)
+        self.assertEqual((links[0].count, links[0].price), (1, 60000.0))
+        self.assertEqual(run.defer_reason(("ATH", "ATH"), ("HER", "HER"), FOURTH), "bound")
+        self.assertEqual(summary(on_result), summary(off_result))
+        self.assertEqual(set(on_calls), set(off_calls))
+
+    def ground_case(self, departure, minutes):
+        """Prag -> Atina on three dates; the only ground leg to the candidate runs on the first date."""
+        cand = next(code for code in probe(**GROUND)["origin_side"] if code != "PRG")
+        table = {("Prag", "Atina", DAY): [flight("Aegean", "09:00 – 11:00", 9000, "PRG ➔ ATH")]}
+        for day in (DAY, NEXT, THIRD):
+            table[(cand, "ATH", day)] = [flight("Ryanair", "15:00 – 18:00", 1000, f"{cand} ➔ ATH")]
+        segments = {("Prag", city(cand), DAY): [seg("Praha hl.n.", city(cand), departure, minutes, 500)]}
+        case = dict(GROUND, dates=(DAY, NEXT, THIRD))
+
+        def run(**kwargs):
+            return search(table, ground=DatedGround(segments), **case, **kwargs)
+
+        return cand, run
+
+    def flight_days(self, result, cand):
+        """Days of the candidate's flights that the options use after the ground leg."""
+        return sorted({leg["depart_at"][:10] for option in result["options"] for leg in option["legs"]
+                       if leg["type"] == "flight" and leg["from"] == cand})
+
+    def test_an_overnight_ground_leg_feeds_the_flights_of_the_next_two_days(self):
+        """The train leaves on the 28th at 22:00 and arrives on the 29th at 06:00: the flights of the 29th and
+        of the 30th are reached, those of the 28th are not."""
+        cand, search_it = self.ground_case("22:00", 480)
+        off_result, off_calls, _run, off_ground = search_it()
+        on_result, on_calls, run, on_ground = search_it(defer_queue=True)
+        self.assertEqual(self.flight_days(off_result, cand), [NEXT, THIRD])
+        from_cand = [call for call in deferred_calls(run) if call[0] == cand]
+        self.assertEqual(from_cand, [(cand, "ATH", DAY)])
+        idx = run._origin_cands[cand]
+        self.assertEqual([run.origin_link(idx, day).count for day in (DAY, NEXT, THIRD, FOURTH)], [0, 1, 1, 0])
+        self.assertEqual(summary(on_result), summary(off_result))
+        self.assertEqual(set(on_calls), set(off_calls))
+        self.assertEqual(sorted(on_ground, key=str), sorted(off_ground, key=str))
+        self.assertEqual(run._link_cache, {})
+
+    def test_a_daytime_ground_leg_does_not_feed_the_flights_two_days_later(self):
+        """The train leaves on the 28th at 08:00 and arrives at 12:00: the flights of the 28th and of the 29th
+        are reached, those of the 30th are not (no train runs on the 29th or the 30th)."""
+        cand, search_it = self.ground_case("08:00", 240)
+        off_result, off_calls, _run, _ground = search_it()
+        on_result, on_calls, run, _ground = search_it(defer_queue=True)
+        self.assertEqual(self.flight_days(off_result, cand), [DAY, NEXT])
+        from_cand = [call for call in deferred_calls(run) if call[0] == cand]
+        self.assertEqual(from_cand, [(cand, "ATH", THIRD)])
+        self.assertEqual(summary(on_result), summary(off_result))
+        self.assertEqual(set(on_calls), set(off_calls))
+
+
+# ---------------------------------------------------------------- (c) the exception: calendar pruning
+
+class DeferredPruneTests(unittest.TestCase):
+    """A deferred search runs after every other search. The calendar rule (should_prune) meets it again there,
+    with the best score of that moment: when the score dropped in between, a search that the undeferred plan
+    made in its own turn is pruned. It stays pruned (searching it anyway would spend pages on a search that
+    cannot give the best or the cheapest option), and is counted in deferred_pruned."""
+
+    @classmethod
+    def setUpClass(cls):
+        candidates = probe(**GROUND)
+        cand = next(code for code in candidates["origin_side"] if code != "PRG")
+        hub = candidates["hubs"][0]
+        cls.key = (cand, "ATH", DAY)
+        # No ground at all: the candidate's search is deferred. Its calendar minimum (8000) is within the
+        # margin of the only option known at its turn (the direct flight, 9000); the cheap connection found
+        # later drops the best score to about 700.
+        cls.table = {
+            ("Prag", "Atina", DAY): [flight("Aegean", "09:00 – 11:00", 9000, "PRG ➔ ATH")],
+            cls.key: [flight("Ryanair", "15:00 – 18:00", 8000, f"{cand} ➔ ATH")],
+            ("Prag", hub, DAY): [flight("Wizz Air", "06:00 – 07:30", 300, f"PRG ➔ {hub}")],
+            (hub, "Atina", DAY): [flight("Ryanair", "12:00 – 13:30", 400, f"{hub} ➔ ATH")],
+        }
+        calendar = {(cand, "ATH"): {DAY: 8000.0}}
+        cls.off_result, cls.off_calls, cls.off_run, _ground = search(
+            cls.table, flights=CalendarFlights(cls.table, calendar), **GROUND)
+        cls.on_result, cls.on_calls, cls.on_run, _ground = search(
+            cls.table, flights=CalendarFlights(cls.table, calendar), defer_queue=True, **GROUND)
+
+    def test_the_undeferred_plan_searches_it_in_its_turn(self):
+        self.assertIn(self.key, self.off_calls)
+        self.assertNotIn(self.key, self.off_run.pruned)
+        best = min(option["score"] for option in self.off_result["options"])
+        self.assertGreater(8000.0, CALENDAR_PRUNE_MARGIN * best)    # asked at the end, it would be pruned
+
+    def test_the_deferred_search_is_pruned_in_the_last_pass(self):
+        self.assertIn(self.key, deferred_calls(self.on_run))
+        self.assertNotIn(self.key, self.on_calls)
+        self.assertIn(self.key, self.on_run.pruned)
+        self.assertFalse(self.on_result["budget_exhausted"])        # not for want of budget
+        self.assertEqual(set(self.off_calls) - set(self.on_calls), {self.key})
+        self.assertFalse(set(self.on_calls) - set(self.off_calls))
+
+    def test_it_is_counted(self):
+        counters = self.on_result["trace"]["counters"]
+        self.assertEqual(counters["deferred_pruned"], 1)
+        self.assertEqual(counters["deferred_unsearched"], 0)
+        self.assertEqual(counters["deferred_searches"],
+                         counters["deferred_searched_later"] + counters["deferred_pruned"])
+        self.assertNotIn("deferred_pruned", self.off_result["trace"]["counters"])
+
+    def test_the_options_are_the_same(self):
+        self.assertEqual(summary(self.on_result), summary(self.off_result))
+        self.assertFalse(any(w.startswith(BUDGET_NOTE_PREFIX) for w in self.on_result["warnings"]))
 
 
 # ---------------------------------------------------------------- (b) the second leg of a connection
@@ -471,7 +807,7 @@ class SecondLegTests(unittest.TestCase):
         _result, off_calls, _run, _ground = search(self.table, budget=budget)
         self.assertTrue(set(off_calls) & set(self.second_legs))
 
-    def test_large_budget_makes_the_same_searches_and_options(self):
+    def test_large_budget_without_calendar_pruning_makes_the_same_searches_and_options(self):
         self.assertFalse(self.on_result["budget_exhausted"])
         self.assertEqual(len(self.on_calls), len(set(self.on_calls)))
         self.assertEqual(set(self.on_calls), set(self.off_calls))
@@ -491,8 +827,9 @@ class SecondLegTests(unittest.TestCase):
         self.assertEqual(sorted(calls), sorted(self.off_calls))
         self.assertEqual(summary(result), summary(self.off_result))
 
-    def test_next_day_second_legs_follow_the_same_set_rule(self):
-        """Two stops and two dates: more second legs (hub -> candidate, next day); still the same set."""
+    def test_next_day_second_legs_follow_the_same_set_rule_without_calendar_pruning(self):
+        """Two stops and two dates: more second legs (hub -> candidate, next day); still the same set
+        (no calendar is known here; a deferred search can be pruned later, see DeferredPruneTests)."""
         for case in (dict(max_stops=2), dict(dates=(DAY, NEXT)), dict(max_stops=2, dates=(DAY, NEXT))):
             with self.subTest(**case):
                 off_result, off_calls, _run, _ground = search(self.table, **case)
@@ -501,7 +838,6 @@ class SecondLegTests(unittest.TestCase):
                 self.assertEqual(len(on_calls), len(set(on_calls)))
                 self.assertEqual(set(on_calls), set(off_calls))
                 self.assertEqual(summary(on_result), summary(off_result))
-
 
     def test_landings_of_the_late_categories_add_no_next_day_search(self):
         """Today the next-day queue is built before the late categories run, so a flight they find at a

@@ -70,20 +70,29 @@ Algorithm
    mode only, never the direct category). The queues are still fixed before the first search, but each search
    is looked at again when its turn comes, with what the earlier searches and the ground lookups returned
    (_Run.defer_reason; the two questions are the source-independent helpers.reachable and helpers.lower_bound):
-   - no ground connection: an end of the search is an airport reached by ground (side, extra or far
-     candidate) and the ground lookup origin -> airport, or airport -> destination, found nothing;
+   - no ground connection: the search leaves an airport reached by ground from the origin (side, extra or
+     far candidate), no ground leg reaches its flights of that day, and no flight lands there either;
    - first leg: the search leaves a connection airport (a hub; a next-day second flight) and every planned
-     first leg into that airport was searched without a flight landing there;
-   - bound: it leaves a connection airport and the lower bound of its chains (cheapest flight landing there
-     + the leg's calendar minimum + the cheapest real ground fare on from its arrival airport) is above
-     DEFER_BOUND_MARGIN (1.3) x the best option score found so far.
+     first leg into that airport, on any day, was searched without a flight that feeds that day;
+   - bound: it leaves a connection airport and the lower bound of its chains (the cheapest flight that feeds
+     it + the leg's calendar minimum) is above DEFER_BOUND_MARGIN (1.3) x the best option score found so far.
+   A decision uses only what the chain search (step 4) uses. Which day a ground leg or a flight feeds is the
+   chain search's own rule applied to its real arrival time (lookup_days: the local day it arrives and the
+   next one), not the day it was searched on. The ground queries are the ones the chain search makes in its
+   first step (take_ground from the origin, run through the same code), asked early: no extra provider call
+   and no extra Google Maps page. Nothing is decided on the arrival end of a search: the ground queries of a
+   chain there depend on when the flight lands, which is not known before the search.
    Such a search is deferred, not pruned: it takes no budget and no share in its pass, and a last pass after
    the side_extra category searches the deferred ones in the order they were deferred, then builds the
    next-day queue once more. With enough budget the same set of searches runs as with the switch off; only
-   the order differs. An undecided case (a first leg still ahead in the queue, an unknown price) never defers.
-   With parallel searches a second leg is not reserved into the batch that holds its first leg: that batch
-   runs first. Trace counters: deferred_searches, deferred_searched_later, deferred_unsearched,
-   deferred_no_ground / deferred_first_leg / deferred_bound, defer_ground_lookups.
+   the order differs. One exception, calendar pruning: the last pass applies it again with the best score of
+   that moment, so a deferred search can be pruned where the undeferred plan searched it in its own turn
+   (trace counter deferred_pruned). An undecided case (a first leg still ahead in the queue, an unknown
+   price) never defers. With parallel searches a second leg is not reserved into the batch that holds its
+   first leg: that batch runs first. Trace counters: deferred_searches = deferred_searched_later +
+   deferred_pruned + deferred_unsearched; deferred_no_ground / deferred_first_leg / deferred_bound;
+   defer_ground_lookups (ground queries asked early) and defer_ground_unused (those the chain search did not
+   ask afterwards: 0).
 
 3. Ground. Ground legs come from find_ground. Pure ground origin -> destination is allowed when
    ground_distance_km <= 700.

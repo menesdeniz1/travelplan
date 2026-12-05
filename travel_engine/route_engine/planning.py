@@ -550,7 +550,8 @@ class _PlanningMixin:
         Deferred queue (self.defer, automatic mode only; off by default): in every pass above a search that
         defer_search puts off (no ground connection to a candidate, a connection's first leg empty or too
         expensive) is skipped, and a last pass (run_deferred) searches those with the budget that is left.
-        Deferring is not pruning: with enough budget the same searches run, in another order."""
+        Deferring is not pruning: with enough budget the same searches run, in another order (calendar
+        pruning aside: see run_deferred)."""
         categories = [(label, share, self.order_queue(queue)) for label, share, queue in categories]
         main = [c for c in categories if c[0] not in LATE_CATEGORIES]
         late = [c for c in categories if c[0] in LATE_CATEGORIES]
@@ -590,7 +591,11 @@ class _PlanningMixin:
         They keep the order they were deferred in (their reasons are not asked again). Then the next-day queue
         once more, for the connection airports that only these searches reached. It counts the flights of the
         main categories alone, as the next-day pass of the undeferred plan does (it runs before the late
-        categories), so with enough budget both plans make the same set of searches."""
+        categories), so with enough budget both plans make the same set of searches.
+
+        One exception: calendar pruning (should_prune) applies here as in every pass, with the best score of
+        this moment. A search the undeferred plan made in its own turn can be pruned here when the best score
+        has dropped since; it then cannot give the best or the cheapest option (trace: deferred_pruned)."""
         for label, group in itertools.groupby(list(self.deferred), key=lambda item: item[0]):
             self.run_categories([(label, None, [item[1:] for item in group])], capped=False)
         if next_day:
