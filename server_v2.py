@@ -832,15 +832,14 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
             # Retrieve real Google Flights calendar prices if available
             cal_prices = google_flights_provider.get_calendar_prices(origin, destination, trip_type)
             if cal_prices:
-                for c_date, c_price in cal_prices.items():
-                    price_history_mgr.record_price(
-                        origin=origin,
-                        destination=destination,
-                        dep_date=c_date,
-                        trip_type=trip_type,
-                        min_price=c_price,
-                        airline="Google Flights",
-                    )
+                # One transaction for the whole calendar, not one commit per day (O-10).
+                price_history_mgr.record_prices(
+                    origin=origin,
+                    destination=destination,
+                    trip_type=trip_type,
+                    prices=cal_prices,
+                    airline="Google Flights",
+                )
 
             history_points = price_history_mgr.get_history(
                 origin=origin,

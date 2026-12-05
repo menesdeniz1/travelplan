@@ -85,18 +85,28 @@ class PriceHistoryManager:
 
     def _persist_point(self, key: str, entry: Dict[str, Any]) -> None:
         """Insert one point and keep only the newest POINTS_PER_ROUTE for its route."""
+        self._persist_points([(key, entry)])
+
+    def _persist_points(self, points: List[tuple[str, Dict[str, Any]]]) -> None:
+        """Insert points in one transaction; each route keeps only its newest POINTS_PER_ROUTE.
+
+        A failure is logged, not raised (callers are request handlers), and rolls back the batch.
+        """
+        if not points:
+            return
         try:
             with self._store.transaction() as conn:
-                conn.execute(
-                    "INSERT INTO price_history (key, ts, price, airline, data) VALUES (?, ?, ?, ?, ?)",
-                    (key, entry["timestamp"], entry["price"], entry["airline"],
-                     json.dumps(entry, ensure_ascii=False)),
-                )
-                conn.execute(
-                    "DELETE FROM price_history WHERE key = ? AND rowid NOT IN ("
-                    "  SELECT rowid FROM price_history WHERE key = ? ORDER BY rowid DESC LIMIT ?)",
-                    (key, key, POINTS_PER_ROUTE),
-                )
+                for key, entry in points:
+                    conn.execute(
+                        "INSERT INTO price_history (key, ts, price, airline, data) VALUES (?, ?, ?, ?, ?)",
+                        (key, entry["timestamp"], entry["price"], entry["airline"],
+                         json.dumps(entry, ensure_ascii=False)),
+                    )
+                    conn.execute(
+                        "DELETE FROM price_history WHERE key = ? AND rowid NOT IN ("
+                        "  SELECT rowid FROM price_history WHERE key = ? ORDER BY rowid DESC LIMIT ?)",
+                        (key, key, POINTS_PER_ROUTE),
+                    )
         except Exception:
             logger.exception("Failed to save price history to %s", self.db_path)
 
@@ -150,8 +160,38 @@ class PriceHistoryManager:
         min_price: float,
         airline: str = "Havayolu",
     ):
+        point = self._add_point(origin, destination, dep_date, trip_type, min_price, airline)
+        if point is not None:
+            self._persist_point(*point)
+
+    def record_prices(
+        self,
+        origin: str,
+        destination: str,
+        trip_type: str,
+        prices: Dict[str, float],
+        airline: str = "Havayolu",
+    ) -> None:
+        """``record_price`` for each ``{dep_date: min_price}``, written in one transaction."""
+        points = []
+        for dep_date, min_price in prices.items():
+            point = self._add_point(origin, destination, dep_date, trip_type, min_price, airline)
+            if point is not None:
+                points.append(point)
+        self._persist_points(points)
+
+    def _add_point(
+        self,
+        origin: str,
+        destination: str,
+        dep_date: str,
+        trip_type: str,
+        min_price: float,
+        airline: str,
+    ) -> Optional[tuple[str, Dict[str, Any]]]:
+        """Add a point to the in-memory history; return ``(key, entry)`` to persist, or None."""
         if not min_price or min_price <= 0:
-            return
+            return None
 
         key = self._get_key(origin, destination, dep_date, trip_type)
         if key not in self.history:
@@ -172,14 +212,14 @@ class PriceHistoryManager:
         if points:
             last = points[-1]
             if last["price"] == entry["price"] and last["time_label"] == entry["time_label"]:
-                return
+                return None
 
         points.append(entry)
         # Keep last 50 points per route
         if len(points) > POINTS_PER_ROUTE:
             self.history[key] = points[-POINTS_PER_ROUTE:]
 
-        self._persist_point(key, entry)
+        return key, entry
 
     def find_recorded_price(
         self,

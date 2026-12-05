@@ -7,9 +7,26 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Tuple, Union
 
+from travel_engine.storage import BUSY_TIMEOUT_MS
+
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MAX_AGE_DAYS = 60
+
+
+def _enable_wal(conn: sqlite3.Connection, path: str) -> None:
+    """Switch a file database to WAL (persistent per file). No-op for ``:memory:``.
+
+    A filesystem without WAL support keeps its current journal mode; that is logged, not raised.
+    """
+    if path == ":memory:":
+        return
+    try:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        if str(mode).lower() != "wal":
+            conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.Error as exc:
+        logger.debug("WAL not enabled for %s: %s", path, exc)
 
 
 def _utc_now() -> datetime:
@@ -47,7 +64,11 @@ class ObservationStore:
                 parent = os.path.dirname(os.path.abspath(self._path))
                 if parent:
                     os.makedirs(parent, exist_ok=True)
-            self._conn = sqlite3.connect(self._path, check_same_thread=False)
+            self._conn = sqlite3.connect(
+                self._path, timeout=BUSY_TIMEOUT_MS / 1000, check_same_thread=False
+            )
+            self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            _enable_wal(self._conn, self._path)
             self._conn.row_factory = sqlite3.Row
             with self._lock:
                 self._conn.execute(
