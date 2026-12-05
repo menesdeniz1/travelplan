@@ -18,6 +18,8 @@ import unicodedata
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from travel_engine.storage import BUSY_TIMEOUT_MS
+
 logger = logging.getLogger(__name__)
 
 # Retention: record() prunes at most once per PRUNE_INTERVAL; VACUUM follows when more rows than this went.
@@ -64,6 +66,21 @@ _INDEXES = (
 _TR_TRANSLITERATION = str.maketrans({"ı": "i", "İ": "I"})
 
 
+def _enable_wal(conn: sqlite3.Connection, path: str) -> None:
+    """Switch a file database to WAL (persistent per file). No-op for ``:memory:``.
+
+    A filesystem without WAL support keeps its current journal mode; that is logged, not raised.
+    """
+    if path == ":memory:":
+        return
+    try:
+        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        if str(mode).lower() != "wal":
+            conn.execute("PRAGMA journal_mode = WAL")
+    except sqlite3.Error as exc:
+        logger.debug("WAL not enabled for %s: %s", path, exc)
+
+
 def _ascii_fold(text: str) -> str:
     folded = unicodedata.normalize("NFKD", text.translate(_TR_TRANSLITERATION))
     return "".join(ch for ch in folded if not unicodedata.combining(ch))
@@ -95,7 +112,9 @@ class SearchLog:
         # Re-entrant: record() runs retention while holding the lock, and retention calls vacuum().
         self._lock = threading.RLock()
         self._last_prune_at: Optional[datetime] = None
-        self._conn = sqlite3.connect(path, check_same_thread=False)
+        self._conn = sqlite3.connect(path, timeout=BUSY_TIMEOUT_MS / 1000, check_same_thread=False)
+        self._conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+        _enable_wal(self._conn, path)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
             self._conn.execute(_SCHEMA)
