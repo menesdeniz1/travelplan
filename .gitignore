@@ -62,3 +62,6 @@ deploy/*.db-*
 # Coverage output
 .coverage
 coverage.xml
+
+# Local MOTIS trial (binary, OSM extract, feeds, imported data)
+.motis/

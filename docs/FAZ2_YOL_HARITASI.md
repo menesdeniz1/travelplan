@@ -123,7 +123,9 @@ Sonuç: plan ucu v6'ya geçti; canlı karşılaştırmada v1 `maxTransfers=1` il
 - **Tasarım sorusu (önce lead karar verir):** doğrulama motorun içinde mi (`options` aşamasından sonra bir adım) yoksa sağlayıcı sarmalayıcısında mı. Öneri: motorun sonunda ayrı adım; sağlayıcı "hangi adaylar en iyi" bilgisine sahip değil.
 - **Bitti:** `python -m pytest -q tests/test_tiered_flights.py`: sahte iki kaynakla doğrulama sayısı ≤ 5, kota bitince kart "cached" kalıyor ve uyarı çıkıyor, varsayılan kaynakla tüm mevcut testler değişmeden geçiyor (`python -m pytest -q -p no:cacheprovider`).
 
-### F2-6 MOTIS deneme kurulumu
+### F2-6 MOTIS deneme kurulumu (ilk adım tamamlandı, 5 Aralık 2026)
+
+Durum: Türkiye için kuruldu ve ölçüldü ([MOTIS_KURULUM.md](MOTIS_KURULUM.md)): içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB; TravelPlan yerel sunucudan TCDD seferlerini aldı. Kalan: Bulgaristan ve Yunanistan, çok ülkeli harita birleştirme, hedef bölgenin tamamı, besleme lisans izinleri.
 
 - **Ön koşul:** F2-1. F2-2…F2-5 ile paralel yürür (dosya çakışması yok).
 - **İçerik:** `docs/MOTIS_KURULUM.md` + `scripts/motis/` (besleme listesi, indirme ve `motis config/import/server` adımları). Önce küçük bölge (Türkiye + Yunanistan + Bulgaristan), sonra hedef bölgenin tamamı. Ölçülecek: içe aktarma süresi, RAM tepe değeri, disk, `/plan` yanıt süresi. Her besleme için lisans ve ticari kullanım izni tabloya işlenir (ŽFBiH NC, BusOne ve Avusturya koşulları bilinen engel adayları).
