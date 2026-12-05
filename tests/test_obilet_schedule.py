@@ -2,8 +2,11 @@
 
 import os
 import unittest
+from unittest import mock
 
 from travel_engine.airports import AirportDB
+from travel_engine.providers import obilet_schedule
+from travel_engine.providers.obilet_fares import MIN_INTERVAL_SECS, _Shared
 from travel_engine.providers.obilet_schedule import (
     ObiletScheduleProvider,
 )
@@ -56,10 +59,71 @@ class _FakeFlights:
         return []
 
 
+class _FakeClock:
+    """Stands in for the provider's monotonic clock and sleep: sleeping only advances the clock."""
+
+    def __init__(self, start: float = 1000.0):
+        self.now = start
+        self.sleeps = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
 class TestObiletSchedule(unittest.TestCase):
     def setUp(self):
         self.dedeagac_html = _read_fixture("dedeagac-istanbul.html")
         self.selanik_html = _read_fixture("selanik-istanbul.html")
+        # No real waiting: the 1 s pacing runs on a fake clock, and a fresh pacing state keeps
+        # earlier tests (and other obilet tests) from pushing the next fetch slot into the future.
+        self.clock = _FakeClock()
+        for name, value in (
+            ("_now", self.clock.monotonic),
+            ("_sleep", self.clock.sleep),
+            ("_SHARED", _Shared()),
+        ):
+            patcher = mock.patch.object(obilet_schedule, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_fetches_are_paced_by_min_interval(self):
+        """Ardışık iki sayfa isteği arasında en az min_interval_secs beklenir; önbellekten gelen istek beklemez."""
+        fetched = []
+
+        def fetch(url: str) -> str:
+            fetched.append(url)
+            return self.selanik_html if "selanik" in url else self.dedeagac_html
+
+        provider = ObiletScheduleProvider(fetch_html=fetch)
+        provider.departures("Dedeağaç", "İstanbul", date_str="2026-10-25")
+        self.assertEqual(self.clock.sleeps, [], "İlk istek beklememeli")
+
+        provider.departures("Selanik", "İstanbul", date_str="2026-10-25")
+        self.assertEqual(self.clock.sleeps, [MIN_INTERVAL_SECS])
+        self.assertEqual(len(fetched), 2)
+
+        # Cached route: no fetch, so no pacing.
+        provider.departures("Dedeağaç", "İstanbul", date_str="2026-10-26")
+        self.assertEqual(self.clock.sleeps, [MIN_INTERVAL_SECS])
+        self.assertEqual(len(fetched), 2)
+
+        # Once the interval has passed on its own, the next fetch does not wait.
+        self.clock.now += 5.0
+        provider.departures("Filibe", "İstanbul", date_str="2026-10-25")
+        self.assertEqual(self.clock.sleeps, [MIN_INTERVAL_SECS])
+        self.assertEqual(len(fetched), 3)
+
+        # A custom interval is honoured too (the pacing slot is shared by all instances).
+        self.clock.now += 5.0
+        slow = ObiletScheduleProvider(fetch_html=fetch, min_interval_secs=2.5)
+        slow.departures("Sofya", "İstanbul", date_str="2026-10-25")
+        slow.departures("Dedeağaç", "İstanbul", date_str="2026-10-25")
+        self.assertEqual(self.clock.sleeps, [MIN_INTERVAL_SECS, 2.5])
+        self.assertEqual(len(fetched), 5)
 
     def test_parse_schedule_dedeagac_istanbul(self):
         """1. Sayfadan sefer listesi (en az 6 satır, saatler ve fiyat doğru)."""

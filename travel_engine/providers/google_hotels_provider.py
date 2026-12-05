@@ -28,6 +28,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from travel_engine.providers import google_flights_provider as gf
+from travel_engine.providers.bounded_cache import remember
 from travel_engine.storage import BUSY_TIMEOUT_MS, is_test_run, retry_on_busy, test_run_temp_dir
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,8 @@ ENV_CACHE_PATH = "TRAVELPLAN_HOTELS_CACHE"
 DEFAULT_BUDGET_LIMIT = 2
 DEFAULT_MIN_INTERVAL_SECS = 8.0
 DEFAULT_CACHE_TTL_SECS = 24 * 3600
+# Answers kept in memory (_mem_cache, SQLite keeps the rest); when full the soonest to expire goes.
+MAX_MEM_CACHE_ENTRIES = 256
 BLOCK_COOLDOWN_SECS = 30 * 60
 PAGE_WAIT_MS = 3000
 PAGE_JOB_TIMEOUT_SECS = 90.0
@@ -606,7 +609,7 @@ class GoogleHotelsProvider:
                     if exp > now:
                         res = {"hotel": hotel, "price_try": float(price), "source": source}
                         with self._cache_lock:
-                            self._mem_cache[key] = (exp, res)
+                            remember(self._mem_cache, key, (exp, res), MAX_MEM_CACHE_ENTRIES)
                         return res
                     # Expired row
                     with conn:
@@ -621,7 +624,7 @@ class GoogleHotelsProvider:
         now = time.time()
         exp = now + self.cache_ttl_secs
         with self._cache_lock:
-            self._mem_cache[key] = (exp, val)
+            remember(self._mem_cache, key, (exp, val), MAX_MEM_CACHE_ENTRIES)
 
         if not self.db_path:
             return

@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       # Same ruff version range as requirements.txt, without the test dependencies
       - name: Install ruff
@@ -40,11 +42,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      # Ubuntu only: Chromium for tests/test_browser_smoke.py, which may not be skipped here
+      # The browser cache key follows the installed Playwright version, so an upgrade downloads afresh
+      - name: Playwright version
+        if: runner.os == 'Linux'
+        id: playwright-version
+        run: echo "version=$(python -c 'import importlib.metadata as m; print(m.version("playwright"))')" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}-chromium
+
+      # Ubuntu only: Chromium for tests/test_browser_smoke.py, which may not be skipped here.
+      # Runs on a cache hit too: the browser download is then skipped, the system packages are still installed.
       - name: Install Chromium for the browser smoke test
         if: runner.os == 'Linux'
         run: python -m playwright install --with-deps chromium
