@@ -3,10 +3,14 @@
 Transitous (https://transitous.org) is a community-run public transit router built on MOTIS. Two of
 its public GET endpoints are used:
 
-* ``/api/v1/plan`` returns journeys between two coordinates for one start time, limited to rail and
+* ``/api/v6/plan`` returns journeys between two coordinates for one start time, limited to rail and
   bus/coach (``transitModes=RAIL,BUS,COACH``) with ``maxTransfers`` and ``numItineraries`` set.
   Times are UTC (``startTime``/``endTime``); each stop carries its IANA time zone (``tz``).
-* ``/api/v1/geocode`` resolves a place name to coordinates and a time zone. It is used to find a station
+  ``maxTransfers`` is the number of changes since API v3. The old ``/api/v1/plan`` treated it as one
+  more than that: with ``maxTransfers=1`` it returned direct journeys only and with ``0`` nothing
+  (live, 2026-12-05, Milano -> Venezia), so one-change journeys were lost. The response shape of v1 and
+  v6 is the same for the fields read here.
+* ``/api/v1/geocode`` (there is no v6 geocode: 404, live 2026-12-05) resolves a place name to coordinates and a time zone. It is used to find a station
   anchor for places without a ``HUB_STATIONS`` entry (see ``TransitousProvider._anchor``).
 
 Why station anchors: the city centre can be 2-3 km from the station that has the long-distance trains.
@@ -23,9 +27,10 @@ commercial use. Requests therefore carry ``DEFAULT_USER_AGENT``, are spaced by `
 (process-wide) and cached (``cache_ttl`` for journeys, 7 days for geocoding). The /plan endpoint is
 resource intensive, so the owner contacts the Transitous team before enabling it.
 
-Own MOTIS instance: the base URL (``API_BASE`` by default, version path included) can be replaced with
+Own MOTIS instance: the base URL (``API_BASE`` by default, without a version path) can be replaced with
 the ``base_url`` constructor argument or, when that is not given, the ``TRAVELPLAN_TRANSITOUS_URL``
-environment variable (read when the provider is built). The API version path is not changed by this.
+environment variable (read when the provider is built). A trailing version path (``/v1``) in the given
+value is dropped; the provider adds the version of each endpoint itself.
 
 Segments: one ``ScheduledSegment`` per journey covering the whole trip (walk legs included). Times are
 converted from UTC to the local time zone of the first and last stop. ``is_estimated`` is False (real
@@ -58,9 +63,13 @@ SOURCE = "transitous"
 ENV_FLAG = "TRAVELPLAN_TRANSITOUS"
 # Base URL override (own MOTIS instance). Read once, when the provider is built; see ``resolve_base_url``.
 ENV_URL = "TRAVELPLAN_TRANSITOUS_URL"
-API_BASE = "https://api.transitous.org/api/v1"
-PLAN_URL = API_BASE + "/plan"
-GEOCODE_URL = API_BASE + "/geocode"
+API_BASE = "https://api.transitous.org/api"
+# Endpoint paths under the base URL, each with its own API version (see the module docstring).
+PLAN_PATH = "/v6/plan"
+GEOCODE_PATH = "/v1/geocode"
+PLAN_URL = API_BASE + PLAN_PATH
+GEOCODE_URL = API_BASE + GEOCODE_PATH
+_VERSION_SUFFIX = re.compile(r"/v\d+$")
 DEFAULT_USER_AGENT = "TravelPlan/1.0 (+https://github.com/menesdeniz1/travelplan; personal non-commercial)"
 DEFAULT_CACHE_TTL_SECONDS = 30 * 60
 GEOCODE_TTL_SECONDS = 7 * 24 * 3600
@@ -121,11 +130,11 @@ _wall = time.time
 def resolve_base_url(base_url: Optional[str] = None) -> str:
     """The API base URL: ``base_url``, else ``TRAVELPLAN_TRANSITOUS_URL``, else ``API_BASE``.
 
-    Blank values count as not given. A trailing ``/`` is removed. The base includes the API version
-    path (``.../api/v1``); ``/plan`` and ``/geocode`` are appended to it.
+    Blank values count as not given. A trailing ``/`` and a trailing version path (``/v1``, as older
+    configurations had it) are removed; ``PLAN_PATH`` and ``GEOCODE_PATH`` are appended to the base.
     """
     for candidate in (base_url, os.environ.get(ENV_URL)):
-        value = (candidate or "").strip().rstrip("/")
+        value = _VERSION_SUFFIX.sub("", (candidate or "").strip().rstrip("/")).rstrip("/")
         if value:
             return value
     return API_BASE
@@ -738,7 +747,7 @@ class TransitousProvider:
         if hit is not None and now - hit[0] < GEOCODE_TTL_SECONDS:
             return hit[1]
 
-        payload = self._get_json(self.base_url + "/geocode?" + urllib.parse.urlencode({"text": name}))
+        payload = self._get_json(self.base_url + GEOCODE_PATH + "?" + urllib.parse.urlencode({"text": name}))
         if not isinstance(payload, list):
             raise self._record_failure(None, "geocode response is not a list")
         hits: List[_Hit] = []
@@ -775,7 +784,7 @@ class TransitousProvider:
         if hit is not None and now - hit[0] < self.cache_ttl:
             return list(hit[1])
 
-        url = self.base_url + "/plan?" + urllib.parse.urlencode({
+        url = self.base_url + PLAN_PATH + "?" + urllib.parse.urlencode({
             "fromPlace": f"{origin.lat:.6f},{origin.lon:.6f}",
             "toPlace": f"{dest.lat:.6f},{dest.lon:.6f}",
             "time": request_time,

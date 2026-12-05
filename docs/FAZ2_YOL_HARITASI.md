@@ -87,7 +87,9 @@ Anahtarlar yalnız `.env` içinde durur (`TRAVELPAYOUTS_TOKEN`, `DUFFEL_API_KEY`
 
 Her paket ayrı PR. "Bitti" ölçütü komutla doğrulanır. Canlı ağ çağrısı yapan hiçbir test CI'a girmez; yeni sağlayıcıların testleri kayıtlı yanıtla çalışır.
 
-### F2-1 Transitous `/api/v6/plan` geçişi
+### F2-1 Transitous `/api/v6/plan` geçişi (tamamlandı, 5 Aralık 2026)
+
+Sonuç: plan ucu v6'ya geçti; canlı karşılaştırmada v1 `maxTransfers=1` ile yalnız aktarmasız, v6 tek aktarmalı yolculukları da döndürdü; yanıt alanları aynı; geocode yalnız v1'de var. Taban URL artık sürüm yolu içermiyor (`…/api`; eski `/v1` son eki kırpılır). Arayüz atıf bağlantısı yapılmadı, açık kaldı.
 
 - **Ön koşul:** yok (hemen başlanabilir).
 - **İçerik:** `transitous_provider.py` `/api/v1/plan` yerine `/api/v6/plan` kullanır; `maxTransfers` v3'ten beri "aktarma sayısı" anlamına gelir, gönderilen değer buna göre düzeltilir; polyline hassasiyeti farkı (v1: 7, v2+: 6) ele alınır. Arayüze transitous.org/sources atıf bağlantısı eklenir (yoksa).

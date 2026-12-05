@@ -181,5 +181,5 @@ Sahibin yapması gerekenler:
 4. Kiwi Tequila davet politikasının başlangıç tarihi (sayfa yaşı ≈ 2022 gösteriyor, okunamadı).
 5. MOTIS'in bölgesel (Türkiye + Balkanlar + Orta Avrupa + İtalya) kurulum için RAM/disk ihtiyacı: belgelerde sayı yok; deneme kurulumuyla ölçülmeli.
 6. TCDD, Hellenic Train, BDZ, Srbijavoz, MÁV beslemelerinin operatörün resmî yayını mı yoksa topluluk dönüşümü mü olduğu ve lisansları; Türkiye yerli otobüs firmaları, KTEL ve Bulgar şehirlerarası otobüsleri için hiç besleme bulunamadı.
-7. `TransitousProvider`'ın `/api/v1/plan` + `maxTransfers` kullanımı tek aktarmalı yolculukları kaçırıyor mu (canlı test gerekir; bu görevde istek atılmadı).
+7. ~~`TransitousProvider`'ın `/api/v1/plan` + `maxTransfers` kullanımı tek aktarmalı yolculukları kaçırıyor mu.~~ **Doğrulandı (5 Aralık 2026, canlı):** evet; v1 `maxTransfers=1` yalnız aktarmasız, `0` hiç sonuç döndürmüyor. Sağlayıcı `/api/v6/plan`'a geçirildi.
 8. Arayüzde Transitous atıf bağlantısı var mı (bu görevde incelenmedi).

@@ -281,7 +281,8 @@ find_ground(from, to, date, earliest_dep_time)
 
 ### Transitous (`transitous_provider.py`) — isteğe bağlı
 - Açık topluluk taşıma yönlendiricisi (`api.transitous.org`). Varsayılan kapalıdır (`TRAVELPLAN_TRANSITOUS=1` ile açılır).
-- Taban adres (sürüm yolu dahil, varsayılan `https://api.transitous.org/api/v1`) kendi MOTIS kurulumuna yönlendirilebilir: `TransitousProvider(base_url=...)` ya da `TRAVELPLAN_TRANSITOUS_URL` (sağlayıcı kurulurken okunur; parametre ortam değişkenini ezer, boş değer verilmemiş sayılır, sondaki `/` kırpılır).
+- Uçlar: `/v6/plan` (v3'ten beri `maxTransfers` aktarma sayısıdır; eski `/v1/plan` bir eksik sayıyor, tek aktarmalı yolculukları düşürüyordu) ve `/v1/geocode` (v6'da geocode yok).
+- Taban adres (sürüm yolu olmadan, varsayılan `https://api.transitous.org/api`; verilen değerin sonundaki `/v1` kırpılır) kendi MOTIS kurulumuna yönlendirilebilir: `TransitousProvider(base_url=...)` ya da `TRAVELPLAN_TRANSITOUS_URL` (sağlayıcı kurulurken okunur; parametre ortam değişkenini ezer, boş değer verilmemiş sayılır, sondaki `/` kırpılır).
 - Gerçek sefer saatleri sağlar; fiyat veride yoktur (`price_try` boş, "fiyat yok" olarak gösterilir).
 
 ### Statik tablo (`_corridors`)
