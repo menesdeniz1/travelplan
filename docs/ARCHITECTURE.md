@@ -139,10 +139,10 @@ Modül haritası (bağımlılık tek yönlü, yukarıdan aşağıya; Faz 1'de te
 | :--- | :--- |
 | `constants.py` | Eşikler, bütçe payları, uyarı ve rozet metinleri, `LCC_HUBS`, `CATEGORY_NAMES`; paket günlükçüsü (`travel_engine.route_engine` adıyla) ve `_package()`. |
 | `timeutil.py` | Küçük metin yardımcıları, transfer etiketleri, saat dilimleri (UTC anları, yerel saat metni). |
-| `helpers.py` | Durumsuz yardımcılar: yan aday puanı, seçenek anahtarları, kara bacağı fiyatı, `_supports_kwarg`. |
+| `helpers.py` | Durumsuz yardımcılar: yan aday puanı, seçenek anahtarları, kara bacağı fiyatı, `_supports_kwarg`; ertelemeli kuyruğun kaynak bağımsız `Link`, `reachable`, `lower_bound` yardımcıları (§4.2). |
 | `models.py` | `_Place`, `_Flight`, `_Leg`, `_State`; uçuş kartı okuma (`_parse_flight`), bacak dökümü (`_serialise_leg`), `_FallbackCosts`. |
-| `candidates.py` | `_CandidatesMixin`: yer çözümleme, yan ve uzak adaylar, hub seçimi, sabit duraklar (§4.1). |
-| `planning.py` | `_PlanningMixin`: uçuş aramaları, takvim budaması, bütçe kategorileri ve kuyruklar (`plan_auto`, `plan_via`, `next_day_queue`) (§4.2). |
+| `candidates.py` | `_CandidatesMixin`: yer çözümleme, yan ve uzak adaylar, hub seçimi, sabit duraklar (§4.1); bir adaya ya da aktarmaya ulaşılıp ulaşılmadığı (`defer_reason`, §4.2). |
+| `planning.py` | `_PlanningMixin`: uçuş aramaları, takvim budaması, bütçe kategorileri ve kuyruklar (`plan_auto`, `plan_via`, `next_day_queue`), ertelenenlerin son geçişi (`run_deferred`) (§4.2). |
 | `chains.py` | `_ChainsMixin`: transfer, kalış, kara bacakları, sıralama cezası ve zincir araması `dfs` (§4.3). |
 | `run.py` | `_Run`: bir aramanın durumu (dataclass); yöntemleri yukarıdaki üç mixin'den gelir. |
 | `options.py` | `_OptionsMixin` (RouteEngine): seçenek kurma, birleştirme, maliyet, puan, rozetler, kıl payı seçenekler, sonuç; iz toplamları, aday listeleri, Schengen kuralı (§4.4). |
@@ -179,6 +179,24 @@ Her yeni `search_flights` çağrısı bütçeden düşer. Önbellekten dönen so
 - **Google sayfa kotası (`google_budget`):** sağlayıcı kota reddini `stats()["budget_refused"]` (toplam) ve `stats()["budget_refused_by_priority"]` (öncelik adı → sayı; ret anındaki `get_current_priority()`) sayaçlarıyla bildirir. Kota önceliğe göre reddettiği için (arka plan `watch`/`prefetch` limitin %70'inde kesilir, `interactive` sürer) motor yalnız kendi çalıştığı önceliğin sayacına bakar (`quota_refusals`); öncelik başına sayaç vermeyen sağlayıcıda toplama, o da yoksa hiçbirine bakılmaz. Paralel aramalar planlama iş parçacığının bağlamıyla (önceliğiyle) çalışır. Bir uçuş araması grubunun (`run_batch`) ardından bu sayaç arttıysa (yalnız boş ve hatasız dönen aramalar sayılır; sayaç öncelik içinde süreç geneli olduğu için aynı öncelikteki başka bir aramanın reddi bu pencereye düşebilir) reddedilen aramalar motorun kendi bütçesine (`used`) geri verilir, `quota_refused` sayılır ve plan durur (`_QuotaStop`, `_BudgetStop` alt sınıfı): yeni uçuş araması atılmaz, o ana kadar bulunanlarla seçenekler yine kurulur. Sonuca `google_quota_warning(N)` eklenir; `BUDGET_WARNING` ve "bütçe nedeniyle taranamayan aramalar" notu eklenmez, `budget_exhausted` yanlış kalır. İzde `google_quota_refused`. `budget_refused` vermeyen sağlayıcıda davranış değişmez. Telegram `/ara` ve `/gezi` bu uyarıyı ilk sıraya alır.
 - Takvim budaması: bir rotanın o günkü Google takvim fiyatı, şimdiye kadarki en iyi seçenek puanının 1,3 katını (`CALENDAR_PRUNE_MARGIN`) aşıyorsa o uçuş araması yapılmaz (C1'de uygulanmaz). Atlanan aramalar `pruned_searches` içinde sayılır.
 - Yakın ama hacimsiz havalimanları (`side_extra`) ve ara durak yan havalimanları (`via_side`) yalnızca diğer kategorilerden sonra, artan bütçeyle aranır.
+
+#### Ertelemeli kuyruk (O-9, varsayılan kapalı)
+Anahtar: `RouteEngine(defer_queue=True)` ya da `TRAVELPLAN_DEFER_QUEUE=1` (`1`/`true`/`yes`; her aramada okunur, kurucu parametresi ortam değişkenini ezer). Kapalıyken plan eskisiyle aynı çağrıları aynı sırayla yapar (`tests/test_defer_queue.py`, eski `run_plan` kopyasıyla karşılaştırır). Varsayılanı açmak kasetlerin canlı yeniden kaydını bekler: sıra değişince kasetlerde olmayan sorgular çıkar.
+
+Kuyruklar yine arama başlamadan kurulur; açıkken her sorgu sırası geldiğinde, o ana kadarki sonuçlarla yeniden değerlendirilir (`_Run.defer_reason`). Yalnız otomatik kipte; C1 direkt kategorisi ve sabit duraklı (`via_fixed`) aramalar ertelenmez.
+
+| Neden | Koşul |
+| :--- | :--- |
+| `no_ground` | Sorgunun bir ucu kara yoluyla bağlanan bir aday (yan, ek ya da uzak) ve kara sorgusu hiç sefer döndürmedi: kalkış → aday (zincir aramasının zaten yaptığı sorgu, ek çağrı değil) ya da aday → varış (önce ertesi gün, boşsa aynı gün). Tahmini (`estimate`) sefer de bağlantı sayılır. |
+| `first_leg` | Sorgu bir aktarma havalimanından kalkıyor (hub; ertesi gün ikinci uçuşu) ve o havalimanına planlanan bütün ilk bacaklar arandı (ya da takvimle budandı, ya da kendi adayının kara bağlantısı yok) ama oraya inen uçuş yok. |
+| `bound` | Sorgu bir aktarma havalimanından kalkıyor ve zincirinin alt sınırı (oraya inen en ucuz uçuş + bacağın takvim fiyatı + varış adayından gerçek fiyatlı en ucuz kara seferi) o anki en iyi puanın `DEFER_BOUND_MARGIN` (1,3; takvim budamasıyla aynı pay) katını aşıyor. |
+
+- **Erteleme budama değildir.** Ertelenen sorgu kendi geçişinde bütçe ve pay harcamaz; `side_extra`'dan sonraki son geçişte (`run_deferred`) ertelenme sırasıyla aranır, ardından ertesi gün kuyruğu bir kez daha kurulur (yalnız ana kategorilerin uçuşlarını sayarak, kapalı kipteki gibi). Bütçe sorgu sayısına yetiyorsa aranan küme kapalı kiple aynıdır; yalnız sıra değişir. Bütçe yetmezse ertelenenler "bütçe nedeniyle taranamayan aramalar" notunda kendi kategorileriyle görünür.
+- Kararsız durumlar ertelemez: ilk bacak kuyrukta daha ilerideyse ya da fiyat bilinmiyorsa sorgu bugünkü gibi aranır. Paralel aramada ikinci bacak, ilk bacağının bulunduğu gruba alınmaz; önce o grup çalıştırılır.
+- İki soru kaynak bağımsız yardımcılardadır (`helpers.py`; Google'a ya da bir sağlayıcıya özgü hiçbir şey içermezler): `reachable(links)` (bir bağlantı bir şey bulduysa `True`, hepsi sorulup boş döndüyse `False`, aksi hâlde `None`) ve `lower_bound(leg_price, access, egress)` (bilinmeyen parça 0 sayılır, sınır hiçbir zaman fazla vermez). Girdi `Link(known, count, price)` kayıtlarıdır.
+- Erteleme için sorulan kara yanıtları `ground_cache`'e yazılmaz (sıralama havuzları ondan kurulur, anahtara göre değişmemeli); `_link_cache`'te bekler ve zincir araması aynı anahtarı sorunca oraya taşınır, yani sağlayıcı bir kez sorulur.
+- İz sayaçları (yalnız anahtar açıkken): `deferred_searches`, `deferred_searched_later`, `deferred_unsearched`, `deferred_no_ground`, `deferred_first_leg`, `deferred_bound`, `defer_ground_lookups`.
+- Maliyet: `bound` denetimi `best_score()` çağırır (uçuş eklendikçe yeniden zincir araması). Kasetlerde arama başına en çok +0,4 sn (bütçe 20–40); `scripts/bench_engine.py`'nin yoğun yapay verisinde `auto1` 1,1 → 3,3 sn, `auto3` 2,4 → 6,0 sn.
 
 ### 4.3 Zincir araması (DFS)
 Adı DFS olarak kalsa da `dfs()` en iyi önce (öncelik kuyruğu, `heapq`) çalışır: kuyruğun anahtarı bilinen bacak fiyatları ile süre × zaman değerinin toplamıdır, yani nihai puanın alt sınırıdır. Bu yüzden sınıra ulaşıldığında görülen zincirler en iyi olanlardır.
