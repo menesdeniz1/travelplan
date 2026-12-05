@@ -159,7 +159,10 @@ _BUS_STATION_NAME = re.compile(
     re.IGNORECASE,
 )
 # Modes that mark a rail station (used to prefer the station over a bus stop of the same city).
-RAIL_MODES = frozenset({"HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "REGIONAL_RAIL", "RAIL", "SUBURBAN"})
+RAIL_MODES = frozenset({"HIGHSPEED_RAIL", "LONG_DISTANCE", "NIGHT_RAIL", "REGIONAL_RAIL", "REGIONAL_FAST_RAIL",
+                        "RAIL", "SUBURBAN"})
+# A stop with these modes only is a pier or an airport: no rail or bus journey starts there.
+NO_GROUND_MODES = frozenset({"FERRY", "AIRPLANE"})
 
 # Monotonic clock and sleep, module level so tests can replace them.
 _now = time.monotonic
@@ -352,8 +355,8 @@ def _pick_anchor(hits: List[_Hit], reference: Tuple[float, float]) -> Optional[_
     for hit in hits:
         if hit.kind != "STOP" and not _is_station_name(hit.name):
             continue
-        if hit.modes and not any(mode in RAIL_MODES or mode in BUS_MODES for mode in hit.modes):
-            continue  # a ferry pier or an airport: no rail or bus journey starts there
+        if hit.modes and all(mode in NO_GROUND_MODES for mode in hit.modes):
+            continue  # a ferry pier or an airport
         distance = haversine_km(reference[0], reference[1], hit.lat, hit.lon)
         if distance > ANCHOR_RADIUS_KM:
             continue
@@ -821,7 +824,11 @@ class TransitousProvider:
                 return _Place(found.lat, found.lon, found.tz)
         if centre is not None:
             reference = (float(centre[0]), float(centre[1]))
-            coaches = [hit for hit in self._nearby_stops(centre) if _is_coach_stop(hit)]
+            try:
+                nearby = self._nearby_stops(centre)
+            except _Failure:  # recorded already; the other side may still have its terminal
+                return None
+            coaches = [hit for hit in nearby if _is_coach_stop(hit)]
             found = _pick_bus_anchor(coaches, reference, primary)
             if found is not None:
                 return _Place(found.lat, found.lon, found.tz)

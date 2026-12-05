@@ -722,6 +722,25 @@ class NearbyAnchorTests(_ProviderCase):
         self.assertIsNone(tp._pick_anchor([pier], (38.2466, 21.7346)))
         self.assertEqual(tp._pick_anchor([pier, station], (38.2466, 21.7346)).name, "Patras")
 
+    def test_a_fast_regional_rail_station_is_an_anchor(self):
+        station = tp._Hit(48.0, 11.0, None, "STOP", "Kleinstadt", ("REGIONAL_FAST_RAIL", "TRAM"))
+        self.assertEqual(tp._pick_anchor([station], (48.0, 11.0)).name, "Kleinstadt")
+        self.assertEqual(tp._pick_nearby_anchor([station], (48.0, 11.0)).name, "Kleinstadt")
+        tram = tp._Hit(48.0, 11.0, None, "STOP", "Tram", ("TRAM",))  # as before: still a candidate by name search
+        self.assertEqual(tp._pick_anchor([tram], (48.0, 11.0)).name, "Tram")
+
+    def test_no_map_request_without_a_known_centre(self):
+        self.assertIsNone(self.provider._airports().city_center("Zzyzx Stop"))
+        self.provider._resolve_place("Zzyzx Stop", None)
+        self.assertEqual(self._map_requests(), [])
+
+    def test_a_failed_map_request_in_the_coach_retry_gives_no_terminal_and_is_recorded(self):
+        primary = self.provider._resolve_place("Larissa", None)
+        self.provider._place_cache.clear()
+        self.map_status = 500
+        self.assertIsNone(self.provider._bus_anchor("Larissa", primary))
+        self.assertEqual(self.provider.health_status()["last_http_status"], 500)
+
     def test_coach_terminal_retry_uses_the_nearby_stops(self):
         terminal = {"name": "ΚΤΕΛ Λάρισας", "lat": 39.6600, "lon": 22.4300, "tz": "Europe/Athens",
                     "modes": ["COACH"], "importance": 0.1}
