@@ -100,12 +100,14 @@ Tarayıcı / Telegram (/gezi, /ara) / takip taraması
 server_v2.TravelPlanAPIHandler.do_GET
   1. Host başlığı kontrolü                                  → 403 (yabancı Host)
   2. _validate_place, _normalize_trip_query                  → 400 (Türkçe mesaj; ör. tarih biçimi)
-  3. trip_planner.plan_trip(origin, destination, time_value_try_per_hour, **trip)
+  3. aynı anda tek gezi araması (_trip_search_lock, beklemeden)  → 429 {"status":"error", "message": "Şu anda başka bir gezi araması sürüyor…", "error":"busy"}
+  4. trip_planner.plan_trip(origin, destination, time_value_try_per_hour, **trip)
      exception                                               → 500 {"status":"error", ...}
+     (kilit arama bitince, hata verse de bırakılır; Telegram ve takip taraması bu kilidi almaz)
   ▼
 TripPlanner.plan_trip
-  4. requested tarihler; flex_days > 0 ise _expand_flex_dates (en fazla 7 tarih)
-  5. _search_one(giden) → _search_with_engine
+  5. requested tarihler; flex_days > 0 ise _expand_flex_dates (en fazla 7 tarih)
+  6. _search_one(giden) → _search_with_engine
        RouteEngine.search(...)  (aşağıda §4)
          └ Kara yolu (RegioJet, FlixBus, Trenitalia, Transitous, Google Maps, obilet, tablo, tahmin): find_ground (§5)
          └ uçuş: GoogleFlightsProvider.search_flights (§7)
@@ -113,10 +115,10 @@ TripPlanner.plan_trip
        include_side_routes=False → yalnız uçuş seçenekleri; ground tek bacaklar çıkarılır
        sonuç: options (cap'e kırpılmış), best/cheapest/fastest, best_direct/best_side_route,
               cheapest_direct/cheapest_side_route, warnings, budget_exhausted, flight_searches, candidates
-  6. return_dates varsa: _search_one(dönüş) (yer değiştirmiş) → roundtrip.combine_roundtrip
+  7. return_dates varsa: _search_one(dönüş) (yer değiştirmiş) → roundtrip.combine_roundtrip
      (roundtrip.combos, ilk 10) + roundtrip.cheapest_side_combo (tüm çiftler arasından; yoksa None)
-  7. search_log varsa: advisor.advice_for_route(...)  → "advice" (hata olursa None; arama başarısız olmaz)
-  8. flex_summary (flex_days > 0 ise)
+  8. search_log varsa: advisor.advice_for_route(...)  → "advice" (hata olursa None; arama başarısız olmaz)
+  9. flex_summary (flex_days > 0 ise)
   ▼
 JSON yanıt (200): query, options, best_*, cheapest_*, fastest, searched_dates, flight_searches,
                   warnings, budget_exhausted, candidates, [flex], [roundtrip], [advice]
@@ -356,8 +358,9 @@ Fiyat "tutar + para birimi" olarak da taşınır. Geçiş ekleyicidir: eski `*_t
 
 ### 7.1 Arama akışı
 1. Önbellek: `(origin, destination, date, return_date)` anahtarı; TTL 600 sn. Yalnızca boş olmayan sonuçlar önbelleğe alınır. Önbellek 100'ü geçince en eski 20 kayıt silinir.
+1a. Süren aramaya katılma (O-3): önbellekte olmayan bir anahtar için süreç genelinde (bütün sağlayıcı örnekleri) aynı anda tek canlı arama yürür. İlk çağrı (öncü) önbelleğe bir kez daha bakar, sonra aşağıdaki adımları yürütür; aynı anahtarla gelenler onun bitmesini bekler (en çok `IN_FLIGHT_WAIT_SECS` = slot beklemesi + iş zaman aşımı + 60 sn; aşılırsa sayfa yüklemeden `error` "busy") ve sonucunu paylaşır: sayfa ve kota birimi bir kez harcanır. Bekleyen sonucu ne olursa olsun paylaşır (sonuçlar, `no_flights`, `blocked`, `wrong_place`, hata; öncü istisna attıysa boş liste ve `error`); kendi `last_search_status`'u öncününkinin kopyasıdır (`source: "in_flight"`); sayfa, sağlık, arama günlüğü kaydı yazmaz. Tek istisna kota reddidir (`budget_exhausted`): kota önceliğe göre karar verdiği ve motor ile takip reddi kendi önceliklerinin sayacından okuduğu için bekleyen kotaya kendi önceliğiyle yeniden sorar (ret de onun önceliğine sayılır). Kayıt yalnız arama sürerken haritada kalır; öncü bitince (hata da olsa) silinir.
 2. Playwright yoksa `unavailable`; engel soğuması (`_blocked_until`) aktifse `blocked_cooldown`; Google sayfa kotası (`google_budget.take`) reddederse `budget_exhausted` (boş liste, önbelleğe alınmaz, `stats()["budget_refused"]` artar; motor ve takip bunu "uçuş yok"tan ayırır, §4.2 ve §9.2).
-3. Tarayıcı slotu (`TRAVELPLAN_MAX_BROWSERS`, varsayılan 1). Slot 300 sn içinde alınamazsa `error` ("busy").
+3. Tarayıcı slotu (`TRAVELPLAN_MAX_BROWSERS`, varsayılan 1). Slot 300 sn içinde alınamazsa `error` ("busy") ve 2. adımda alınan kota birimi geri verilir (`google_budget.refund`; ret sayaçlarına dokunmaz). Birim `take_at` ile alınır ve iade alındığı zamanı taşır: saatlik sayaçlardan yalnız birimin saati hâlâ geçerliyse, günlüklerden yalnız günü hâlâ geçerliyse düşülür (pencere sıfırlandıysa yeni pencerenin sayacına dokunulmaz). Birim slottan önce alınır ki kota reddi slot beklemeden hemen dönsün. Slot alındıktan sonra kalıcı önbelleğe bir kez daha bakılır (bu süreçteki özdeş aramalar 1a'da birleşir; bu bakış slot beklerken başka bir sürecin, ör. bağımsız `daemon_tracker.py --loop`, yazdığı sonucu yakalar); bulunursa slot bırakılır, birim geri verilir, sayfa yüklenmez.
 4. Aralık: aramalar arasında en az `min_interval_secs` (2 sn), süreç genelinde paylaşılan bir zamanlayıcıyla.
 5. İşçi (`_BrowserWorker`): tek bir Chromium süreci ve tek bir iş parçacığı. Her iş bu iş parçacığında sırayla çalışır (Playwright senkron API'si iş parçacığına bağlıdır). Tarayıcı ilk kullanımda açılır, 50 aramada bir yeniden başlatılır, 300 sn boşta kalınca kapanır, bağlantısı koparsa yeniden açılır. İş 180 sn içinde bitmezse `_WorkerTimeout`.
 6. Sayfa okunur (`_scrape_page`): kartlar ayrıştırılır, `_filter_and_rank` aykırı değerleri ayıklar. Kart beklemesi (6 sn) boş biter ve sayfa metninde Google'ın geçici sonuç hatası ("Maalesef bir sorun oluştu" — canlıda görüldü; İngilizce "Something went wrong" varsayımdır, doğrulanmadı) varsa sayfa **bir kez** `page.reload` ile yenilenip kartlar yeniden beklenir. Yenileme aynı aramanın parçasıdır: ek `google_budget` birimi almaz, `min_interval_secs` aralığını beklemez, `page_loads` sayacını artırmaz; süresi aramanın sayfa süresine eklenir. Hata yenilemeden sonra da sürerse durum `error` olur (`no_flights` değil): önbelleğe alınmaz, engel soğumasını başlatmaz.
@@ -374,6 +377,7 @@ Fiyat "tutar + para birimi" olarak da taşınır. Geçiş ekleyicidir: eski `*_t
 | `wrong_place` | Kartlar ayrıştırıldı ama Google başka bir yeri gösterdi (aşağıya bakın) | ne başarı ne hata |
 
 - **Yanlış yer (`wrong_place`, `wrong_place_side`):** `ok` bir sayfada, Google'a üç harfli havalimanı kodu olarak gönderilen bir uç için (şehir/metro adıyla gönderilen uçlar denetlenmez) `airports` alanı okunabilen kartların yarısından fazlası (`WRONG_PLACE_SHARE` = 0,5) o tarafta başka bir havalimanındaysa durum `wrong_place` olur. Aynı metro grubunun (`METRO_GROUPS`, şehir kodu `CITY_CODES`) diğer havalimanı yanlış sayılmaz (BRU istendi, CRL geldi). Canlıda görüldü: "ATH" Belçika'daki Ath'a çözülüp kartlar BRU/CRL'ye gitti. Sonuç boş liste; bellek içi ve kalıcı önbelleğe yazılmaz (o sayfanın takvimi de), sonraki arama sayfayı yeniden okur; `stats()["wrong_place"]` artar; `last_search_status` ve arama günlüğü durumu taşır. `FAILURE_STATUSES`/`SUCCESS_STATUSES` dışındadır: sayfa doğru okunduğu için ardışık hata sayacını artırmaz (sağlayıcıyı sağlıksız göstermez), sorunun kaynağı sorgu biçimi olduğu için de başarı sayılmaz (`last_ok_at` değişmez). Arayüzün sağlık göstergesi bu durumu çalışıyor sayar. Motor sonucuna arama sayısıyla tek bir uyarı eklenir (`google_wrong_place_warning`). Sorgu biçimi ve yeniden deneme değişmedi (O-8, canlı doğrulama ister).
+- **Kota sayaçları açılışta doldurulur (O-5):** `GoogleBudgetGovernor` sayaçları bellektedir. Sunucu açılışında (`server_v2._seed_google_budget`, yalnız `__main__`) arama günlüğünün `searches` tablosundan bu saatte ve bugün (yöneticinin kendi pencereleri: saat başı ve UTC gün başı) sayfa açan canlı aramalar sayılır (`SearchLog.google_flight_pages_since`: `unavailable`, `blocked_cooldown`, `budget_exhausted` ve "busy" ayrıntılı `error` satırları sayılmaz) ve sayaçlar en az bu değere çekilir. Günlükte öncelik olmadığı için yalnız toplam sayaçlar dolar (arka plan payı değil). Günlük yoksa ya da okunamazsa sayaçlar 0'dan başlar, hata fırlatılmaz. Yalnız Google Flights günlük satırları sayılır; kota birimi alan ama günlüğe girmeyen hata sayfası yenilemeleri (aynı satırın ikinci sayfası), Google Haritalar (Maps Transit) ve Otel sayfaları ile günlüğe yazmayan bağımsız takip sürecinin sayfaları sayılmaz. Bu yüzden doldurulan değer bir alt sınırdır: sayaçlar yeniden başlatma olmasaydı tutacakları değerin altında kalabilir. `search_runs.google_page_loads` (`google_page_loads_since`) yalnız `/api/trip-search` koşularını tuttuğu için kullanılmadı.
 
 ### 7.2 Engelleme ve tarayıcı kaynakları
 - Görsel, font, medya ve izleme/reklam alan adlarına giden istekler engellenir.
@@ -443,6 +447,7 @@ Konum: `TRAVELPLAN_DB` veya eski JSON yolunun bulunduğu klasördeki `travelplan
 - Uyarılar `notifier` üzerinden hem `alerts` tablosuna hem (yapılandırılmışsa) Telegram'a gider. Telegram'a ulaşmamış bir uyarının yeniden denemesi (`dedupe_key`) ikinci web kaydı yazmaz; bekleyen anahtar `meta` tablosunda tutulduğu için bu, `alerts` tablosunun 50 satır sınırından bağımsızdır (uyarı pencereden düştüyse yalnızca Telegram yeniden denenir).
 - **Kota durumu:** tarama Google sayfa kotası yüzünden yapılamadıysa durum `no_results` değil `quota` olur (`STATUS_QUOTA`) ve günlüğe uyarı yazılır. Kurallı takipte fiyatlı seçenek yoksa ve plan uyarılarında kota uyarısı (`is_google_quota_warning`) varsa; klasik takipte uçuş listesi boşsa ve sağlayıcının taramanın önceliğindeki (`watch`) ret sayacı arama sırasında arttıysa (başka önceliğin reddi `quota` yapmaz; kural motorla aynı, `quota_refusals`). Durum değerleri yalnız tarama sonucunda döner (arayüz yalnız `triggered` alanını okur).
 - `scan_all_watches`: yalnızca aktif takipleri tarar; taramalar arasında 1 sn bekler. Önce `tracker.load(prune=True)` ile başka süreçte silinen takipleri düşürür.
+- **Adil sıra (`_fair_order`, `_update_scan_queue`, O-5):** tarama sırası taramalar arasında tutulan bir kuyruktur. Bu süreçte ilk kez görülen takipler (kayıtlı sırayla) öne gelir. Taramadan sonra gerçekten taranan (kotanın reddetmediği) takipler tarama sırasıyla kuyruğun sonuna gider, reddedilen ve atlananlar önde kalır; ardından o taramada ilk taranan takip en sona alınır. Böylece (en az iki takipte) art arda iki tam taramada ilk taranan hiçbir zaman aynı olmaz, kota taramanın ortasında biterse reddedilen takipler sonraki taramada öne geçer ve her takip en çok takip sayısı kadar taramada başa gelir (kimse aç kalmaz). Yalnız tarama sırası değişir; takiplerin kalıcı sırası ve kimlikleri değişmez. Bilgi bellektedir (depoda takip başına son denetim zamanı yok): yeniden başlatmada ilk tarama kayıtlı sıradan başlar.
 
 ### 9.3 Zamanlama
 - **Sunucu içi:** başlangıçtan 10 sn sonra, sonra her 6 saatte bir (`_run_daemon_worker`). Aktif takip yoksa tarama yapılmaz.
@@ -495,7 +500,8 @@ Eski motordan kalan ölü kod kaldırıldı: `RailBusProvider.find_ground_next` 
 
 ## 13. Eşzamanlılık, güvenlik ve hata toleransı
 
-- **Sunucu:** `ThreadingHTTPServer`; her istek kendi iş parçacığında. `daemon_threads=True`.
+- **Sunucu:** `ThreadingHTTPServer`; her istek kendi iş parçacığında. `daemon_threads=True`. `/api/trip-search` aynı anda tek arama yürütür; ikincisi beklemeden 429 alır (§3). Gezi formu mesajı `message` alanından gösterir; canlı uçuş sayfasındaki çok modlu bölüm 429'da bu mesajı yazar (diğer hatalarda eskisi gibi gizlenir).
+- **Özdeş uçuş araması:** aynı anahtarlı eşzamanlı `search_flights` çağrıları tek sayfa yükler (§7.1, 1a).
 - **Host ve Origin:** GET ve POST'ta `Host` yalnızca `localhost`, `127.0.0.1`, `TRAVELPLAN_HOST` veya `TRAVELPLAN_ALLOWED_HOSTS` içindeki bir ad olmalıdır (DNS rebinding). POST'ta `Origin` yoksa (aynı kaynak veya curl) ya da bu adlardan biri ve sunucunun portuysa kabul edilir.
 - **Statik dosyalar:** yalnızca `STATIC_FILES` içindeki beş yol sunulur. Dizin geçişi yapılamaz.
 - **Gövde:** en fazla 1 MB, JSON nesnesi olmalıdır.
