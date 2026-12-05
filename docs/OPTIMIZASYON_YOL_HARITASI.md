@@ -33,7 +33,7 @@ Onay ya da anahtar gerektirmeyen paketlerin tamamı yapıldı ve `main`'e birle�
 | O-5 | Bitti | 39 | Adil takip sırası (art arda iki taramada ilk taranan hep değişir); sayaçlar açılışta günlükten dolar; yuva zaman aşımında birim iade edilir |
 | O-6 | Bitti | 35 | Test takımı 74 sn → ~50 sn; obilet testleri 7,4 → 0,5 sn; yan havalimanı testi 11,4 → 0,4 sn; CI'da pip ve Playwright önbelleği |
 | O-7 | Bitti | 34 | Beş önbellek 256 girişle sınırlı; kilit haritası kullanan kalmayınca boşalır |
-| O-8 | **Bekliyor** | – | Canlı deneme; sahibin onayı gerekir |
+| O-8 | Yapıldı, **sonuçsuz** | – | 10 sayfa: Google başsız tarayıcıya sonuç vermiyor; sorular yanıtsız (aşağıdaki deneme notu) |
 | O-9 | Kod bitti, **varsayılan kapalı** | 40 | Anahtar: `TRAVELPLAN_DEFER_QUEUE=1`. Kasetlerde bütçe 20: denetimin saydığı boşa giden sorgular `ath_prg` 4 → 0, `ist_prg` 5 → 0, `lon_vie` 5 → 0; `lon_vie` en ucuzu bütçe 20'de bulunuyor (4950 → 4735). Varsayılanı açmak yeniden kayıt ister |
 | O-10 | Bitti | 36, 38 | `lon_vie` takvim çağrısı 507 → 237; iki depoda WAL; takvim kaydı tek işlemde |
 
@@ -42,6 +42,35 @@ Hedeften sapmalar:
 - **O-10:** takvim çağrısı ≤ 212 olmadı (237): bellek anahtarı `max_age_secs` içeriyor (budama ile sıralama farklı tazelik ister) ve yalnız boş takvim bellekte tutuluyor (dolu takvim aynı arama içinde değişebiliyor).
 - **O-5:** sayaç doldurma bir alt sınırdır: yalnız Google Flights günlük satırları sayılır; Maps, Hotels ve hata sayfası yenilemeleri günlükte yok. Adil sıra bellekte tutulur, yeniden başlatmada kayıtlı sıradan başlar.
 - **O-9:** varış ucu için erteleme kararı verilmiyor. Karar yalnız zincir aramasının zaten soracağı kara sorgularıyla veriliyor (ek Maps sayfası sıfır); varış ucunda iniş saati bilinmeden "bağlantı yok" kanıtlanamıyor.
+
+### O-8 deneme notu (5 Aralık 2026, sahibin onayıyla, 10 sayfa)
+
+**Sonuç: deneme sorularını yanıtlayamadı, ama daha önemli bir şey gösterdi: Google bugün projenin başsız tarayıcısına uçuş sonucu vermiyor.**
+
+| # | Sorgu (tarih) | Araç | Sayfa | Sonuç |
+|---|---|---|---|---|
+| 1 | `ATH` → `BER` (20 Ocak 2027) | sağlayıcı | 2 | `error`, 0 kart |
+| 2 | `İstanbul` → `ATH` | sağlayıcı | 2 | `empty_page`, 0 kart |
+| 3 | `ATH Athens` → `BER Berlin` ("kod + ad") | sağlayıcı | 1 | `empty_page`, 0 kart |
+| 4 | `İstanbul` → `ATH Athens` | sağlayıcı | 1 | `empty_page`, 0 kart |
+| 5 | `Istanbul` → `Prague` (22 Aralık 2026; bilinen iyi sorgu) | sağlayıcı | 2 | `error`, 0 kart |
+| 6 | 5 ile aynı adres | normal tarayıcı (uygulama içi) | 1 | **10 sonuç**, SAW–PRG kartları |
+| 7 | 5 ile aynı adres | başsız Chromium, sağlayıcının başlatma ayarlarıyla | 1 | Sayfa açılıyor, sorgu çözülüyor (başlık "İstanbul - Prag"), sonuç bölümü: "Hiçbir sonuç yok. Maalesef bir sorun oluştu. Yeniden yükle" |
+
+- Aynı adres, aynı makine, aynı dakikalar: normal tarayıcı sonuç alıyor, başsız tarayıcı (kullanıcı aracısında `HeadlessChrome`) almıyor. Yanıt HTTP 200; engel sayfası ya da doğrulama istemi yok, yalnız sonuç bölümü hata veriyor.
+- Sorgu biçimi (`?q=one-way flights from … to … on …`) çalışıyor; sorun sorgu metninde değil.
+- "ATH" çözülmesi ve takvim penceresi soruları **yanıtsız kaldı**: hiçbir sayfa kart ya da takvim döndürmedi.
+- Tek günlük gözlem; geçici olup olmadığı bilinmiyor. Kasetler 12–14 Kasım'da aynı yöntemle kaydedilmişti.
+- **Yapılmadı ve yapılmayacak:** başsız tarayıcıyı gizlemek (kullanıcı aracısını değiştirmek, `webdriver` izini silmek, vekil sunucu). Bu, projenin "bot algılamadan kaçınma yok" kuralına aykırı.
+
+Ne anlama geliyor:
+
+1. Canlı uçuş araması (arayüz, Telegram, takip) şu an büyük olasılıkla boş dönüyor. Sağlayıcı bunu `error`/`empty_page` olarak kaydediyor; ardışık hatalarda sağlık uyarısı çıkar.
+2. Canlı yeniden kayıt (O-9'u varsayılan açmak, F2-7'nin Google tarafı) bu durum sürdükçe yapılamaz.
+3. Faz 2'nin lisanslı kaynaklara (Travelpayouts + Duffel) geçişi artık bir iyileştirme değil, uçuş verisinin tek sürdürülebilir yolu. Kapı karşılaştırmasının Google tarafı için eldeki tek veri Kasım kasetleri.
+4. Sonraki adım için öneri: birkaç gün sonra tek sayfalık bir yoklama (durum geçici mi); o sırada anahtarlar hazırsa doğrudan F2-2'ye geçmek.
+
+Ham çıktılar depoda değil (geçici klasör); tablo onların özetidir.
 
 ### O-9'u varsayılan açmadan önce (yeniden kayıtta bakılacaklar)
 
