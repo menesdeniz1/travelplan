@@ -35,6 +35,29 @@ from .helpers import _flight_card_price, _next_day, _real_only_violation, _suppo
 from .models import _BudgetStop, _Flight, _Place, _parse_flight
 
 
+class _QuotaStop(_BudgetStop):
+    """The Google page quota refused a flight search: the plan stops, without the search budget warning.
+
+    A _BudgetStop subclass, so a caller that only knows _BudgetStop still stops."""
+
+
+def _budget_refused(provider: Any) -> Optional[int]:
+    """The provider's count of searches refused by the page quota, or None when it does not report one."""
+    getter = getattr(provider, "stats", None)
+    if not callable(getter):
+        return None
+    try:
+        stats = getter()
+    except Exception:
+        return None
+    if not isinstance(stats, dict) or "budget_refused" not in stats:
+        return None
+    try:
+        return int(stats.get("budget_refused") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
 class _QueueBlocks(list):
     """A search queue made of ordered blocks: the items of all blocks, in block order.
 
@@ -71,8 +94,8 @@ class _PlanningMixin:
         if self.used >= self.budget:
             raise _BudgetStop()
         self.used += 1
-        raw, error = self.fetch(frm, to, date)
-        return self.ingest(frm, to, date, raw, error)
+        self.run_batch([(frm, to, date)])
+        return self.flight_cache.get(key, [])
 
     def fetch(self, frm: Tuple[str, Optional[str]], to: Tuple[str, Optional[str]],
               date: str) -> Tuple[List[Any], Optional[str]]:
@@ -155,7 +178,13 @@ class _PlanningMixin:
 
         Results are ingested in the order of ``items`` whatever order the searches finish in, so the
         plan (and so the result) does not depend on timing.
+
+        Searches the Google page quota refused (provider stats "budget_refused" went up) are given back to
+        the run's budget, counted in quota_refused, and stop the plan (_QuotaStop) after this batch is
+        ingested: every further search would be refused too. A provider without that counter keeps the
+        old behaviour.
         """
+        refused_before = _budget_refused(self.engine.flight_provider)
         if len(items) > 1 and self.concurrency > 1:
             workers = min(self.concurrency, len(items))
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="route-flight") as pool:
@@ -165,8 +194,21 @@ class _PlanningMixin:
                 fetched = list(pool.map(_run_with_ctx, items))
         else:
             fetched = [self.fetch(*item) for item in items]
+        refused = 0
+        if refused_before is not None:
+            refused_after = _budget_refused(self.engine.flight_provider)
+            if refused_after is not None and refused_after > refused_before:
+                # The counter is process-wide: a refusal of another search (e.g. the tracker) may fall into
+                # this window. Only a search that came back empty without an error can have been refused.
+                empty = sum(1 for raw, error in fetched if not raw and error is None)
+                refused = min(refused_after - refused_before, empty)
         for (frm, to, date), (raw, error) in zip(items, fetched):
             self.ingest(frm, to, date, raw, error)
+        if refused:
+            self.used = max(0, self.used - refused)
+            self.quota_refused += refused
+            logger.warning("Google page quota refused %d flight search(es); the flight plan stops", refused)
+            raise _QuotaStop()
 
     @staticmethod
     def is_metro_city(place: _Place) -> bool:
@@ -459,6 +501,10 @@ class _PlanningMixin:
             if next_day:
                 self.run_categories([("next_day", None, self.order_queue(self.next_day_queue()))], capped=False)
             self.run_categories(late, capped=False)
+        except _QuotaStop:
+            # Not the run's own budget: options are still built from what was found, and the result gets
+            # google_quota_warning instead of BUDGET_WARNING ("increase the budget" would not help).
+            pass
         except _BudgetStop:
             self.exhausted = True
             self.warnings.append(BUDGET_WARNING)

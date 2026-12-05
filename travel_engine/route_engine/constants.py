@@ -144,3 +144,18 @@ def google_blocked_warning(blocked: int, refused: int) -> str:
     missing = f"; {refused} uçuş araması yapılamadı" if refused else ""
     return ("Google uçuş aramalarını geçici olarak engelledi" + missing +
             ". Sonuçlar eksik olabilir; yaklaşık 15 dakika sonra yeniden deneyin.")
+
+
+# Start of google_quota_warning; the tracker (daemon_tracker) and the Telegram bot recognise the warning by it
+GOOGLE_QUOTA_WARNING_PREFIX = "Google sayfa kotası"
+
+
+def google_quota_warning(refused: int) -> str:
+    """The Google page quota (google_budget, hourly / daily) refused flight searches of this search: results
+    are incomplete, not 'no flights', and a bigger search budget would not help."""
+    return (f"{GOOGLE_QUOTA_WARNING_PREFIX} (saatlik/günlük) doldu; {refused} uçuş araması yapılamadı. "
+            "Sonuçlar eksik olabilir; bir süre sonra yeniden deneyin.")
+
+
+def is_google_quota_warning(text: object) -> bool:
+    return str(text or "").startswith(GOOGLE_QUOTA_WARNING_PREFIX)

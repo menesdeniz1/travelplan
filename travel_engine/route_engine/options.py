@@ -15,9 +15,11 @@ from .constants import (
     BADGE_CHEAPEST,
     BADGE_FASTEST,
     BADGE_LOW_RISK,
+    BUDGET_WARNING,
     DATE_FMT,
     MAPS_BUDGET_WARNING,
     google_blocked_warning,
+    google_quota_warning,
     MAX_OPTIONS_PER_FLIGHT_SET,
     NEAR_MISS_MAX,
     NEAR_MISS_SAVING,
@@ -92,6 +94,7 @@ def _finish_trace(run: "_Run") -> Dict[str, Any]:
     trace.set("google_page_secs", google_page_secs)
     trace.set("google_cache_hits", google_cache_hits)
     trace.set("google_blocked", google_blocked)
+    trace.set("google_quota_refused", int(run.quota_refused))
     trace.set("ground_source_calls", ground_source_calls)
     trace.set("ground_cache_hits", ground_cache_hits)
     trace.set("maps_searches", maps_searches)
@@ -392,6 +395,10 @@ class _OptionsMixin:
         blocked, refused = _google_block_counts(run)
         if blocked or refused:
             run.warnings.append(google_blocked_warning(blocked, refused))
+        if run.quota_refused:
+            # The page quota, not the run's budget, stopped the plan: "increase the budget" would be wrong advice
+            run.warnings[:] = [w for w in run.warnings if w != BUDGET_WARNING]
+            run.warnings.append(google_quota_warning(run.quota_refused))
         if not options and run.places:
             reason = run.no_option_reason()
             if reason:

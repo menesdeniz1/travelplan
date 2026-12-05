@@ -26,6 +26,7 @@ from .geo_clusters import GeoClusterRegistry
 from .providers.rail_bus_provider import RailBusProvider
 from .providers.base import FlightProvider, GroundProvider
 from .providers.live_rail_provider import LiveRailProvider
+from .route_engine.constants import is_google_quota_warning
 
 logger = logging.getLogger("DaemonTracker")
 
@@ -46,6 +47,22 @@ TRIP_ICONS = {"flight": "✈️", "train": "🚆", "bus": "🚌"}
 # keeps the Google load near the old router's few searches. Trip watches (trip_query) are not affected.
 CLASSIC_MM_FLIGHT_BUDGET = 6
 CLASSIC_MM_MAX_STOPS = 1
+
+# Scan status when the Google page quota (google_budget) refused the scan's searches: not "no_results".
+STATUS_QUOTA = "quota"
+
+
+def _quota_refusals(provider: Any) -> Optional[int]:
+    """The flight provider's count of searches refused by the Google page quota (None: not reported)."""
+    getter = getattr(provider, "stats", None)
+    if not callable(getter):
+        return None
+    try:
+        stats = getter()
+        return int(stats["budget_refused"] or 0) if isinstance(stats, dict) and "budget_refused" in stats else None
+    except Exception:
+        return None
+
 
 # Process-wide: the "no trip planner" warning of the classic multimodal check is logged once.
 _NO_PLANNER_MM_WARNED = False
@@ -584,6 +601,10 @@ class DaemonTracker:
         priced = [p for p in (_option_price(o) for o in options + [best_direct, best_side]) if p is not None]
         warnings = list(plan.get("warnings") or [])
         if not priced:
+            if any(is_google_quota_warning(w) for w in warnings):
+                # The Google page quota stopped the scan: not "no results", the next scan tries again
+                logger.warning(f"Trip watch {watch.id} not scanned: Google page quota (hourly/daily) is full")
+                return {"watch_id": watch.id, "status": STATUS_QUOTA, "triggered": False, "warnings": warnings}
             return {"watch_id": watch.id, "status": "no_results", "triggered": False, "warnings": warnings}
         overall_price = min(priced)
 
@@ -737,6 +758,7 @@ class DaemonTracker:
         )
 
         # Network search: the state lock must NOT be held here.
+        refused_before = _quota_refusals(self.provider)
         try:
             flights = self.provider.search_flights(
                 origin=watch.origin,
@@ -755,6 +777,15 @@ class DaemonTracker:
             }
 
         if not flights:
+            refused_after = _quota_refusals(self.provider)
+            if refused_before is not None and refused_after is not None and refused_after > refused_before:
+                logger.warning(f"Watch {watch.id} not scanned: Google page quota (hourly/daily) is full "
+                               f"({watch.origin} -> {watch.destination} on {dep_date})")
+                return {
+                    "watch_id": watch.id,
+                    "status": STATUS_QUOTA,
+                    "triggered": False,
+                }
             logger.warning(f"No flights found for {watch.origin} -> {watch.destination} on {dep_date}")
             return {
                 "watch_id": watch.id,

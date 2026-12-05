@@ -1067,6 +1067,7 @@ class GoogleFlightsProvider:
     _stats_failed = 0
     _stats_refused = 0      # live searches refused while a block cooldown was running
     _stats_reloads = 0      # error-page reloads (each also counted in page_loads)
+    _stats_budget_refused = 0  # live searches refused by the Google page quota (google_budget)
     _page_history: deque = deque(maxlen=5000)
     _threshold_alert_active: bool = False
     _threshold_callbacks: List[Callable[[str, Dict[str, Any]], None]] = []
@@ -1122,6 +1123,7 @@ class GoogleFlightsProvider:
             GoogleFlightsProvider._stats_failed = 0
             GoogleFlightsProvider._stats_refused = 0
             GoogleFlightsProvider._stats_reloads = 0
+            GoogleFlightsProvider._stats_budget_refused = 0
             GoogleFlightsProvider._page_history.clear()
             GoogleFlightsProvider._threshold_alert_active = False
             GoogleFlightsProvider._threshold_callbacks.clear()
@@ -1236,6 +1238,7 @@ class GoogleFlightsProvider:
                 "failed": cls._stats_failed,
                 "refused": cls._stats_refused,
                 "reloads": cls._stats_reloads,
+                "budget_refused": cls._stats_budget_refused,
             }
 
     @classmethod
@@ -1280,6 +1283,7 @@ class GoogleFlightsProvider:
                 "failed": GoogleFlightsProvider._stats_failed,
                 "refused": GoogleFlightsProvider._stats_refused,
                 "reloads": GoogleFlightsProvider._stats_reloads,
+                "budget_refused": GoogleFlightsProvider._stats_budget_refused,
             }
         return {
             "healthy": failures < UNHEALTHY_AFTER,
@@ -1569,6 +1573,9 @@ class GoogleFlightsProvider:
         priority = get_current_priority()
         if not get_google_budget().take(priority):
             logger.warning("Google Flights budget exhausted for priority %s (%s -> %s)", priority, origin, destination)
+            # Counted apart from blocks: the caller tells "quota full, try later" from "no flights" by it.
+            with GoogleFlightsProvider._shared_lock:
+                GoogleFlightsProvider._stats_budget_refused += 1
             self._finish_search(meta, "budget_exhausted", 0, None, "budget_exhausted")
             return raw_results
 
