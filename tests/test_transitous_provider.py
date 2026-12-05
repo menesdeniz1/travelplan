@@ -642,6 +642,96 @@ class SpellingAnchorTests(_ProviderCase):
         self.assertEqual(self._geocoded(), ["Sofya", "Sofia", "Sofija"])
 
 
+class NearbyAnchorTests(_ProviderCase):
+    """No spelling gives an anchor: the stops around the city centre are read from /v1/map/stops."""
+
+    CENTRE = (39.639, 22.4191)  # Larissa, as the airport table has it
+    STATION = {"name": "Λάρισα", "lat": 39.6294, "lon": 22.4229, "tz": "Europe/Athens",
+               "modes": ["LONG_DISTANCE", "SUBURBAN"], "importance": 0.24}
+
+    def setUp(self):
+        super().setUp()
+        self.requests = []
+        self.stops = [self.STATION]
+        self.map_status = None
+        patcher = mock.patch.object(tp.urllib.request, "urlopen", side_effect=self._reply)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _reply(self, request, timeout=None):
+        self.requests.append(request)
+        url = request.full_url
+        if "/v1/map/stops" in url:
+            if self.map_status is not None:
+                raise urllib.error.HTTPError(url, self.map_status, "fake", {}, None)
+            return _FakeResponse(json.dumps(self.stops).encode())
+        if "/v1/geocode" in url:
+            place = [{"type": "PLACE", "name": _query(request)["text"], "lat": 39.638, "lon": 22.416}]
+            return _FakeResponse(json.dumps(place).encode())
+        return _FakeResponse(json.dumps({"itineraries": []}).encode())
+
+    def _map_requests(self):
+        return [r for r in self.requests if "/v1/map/stops" in r.full_url]
+
+    def test_the_station_is_found_by_position_when_no_name_matches(self):
+        self.assertEqual(self.provider._airports().city_center("Larissa"), self.CENTRE)
+        place = self.provider._resolve_place("Larissa", None)
+        self.assertEqual((place.lat, place.lon, place.tz), (39.6294, 22.4229, "Europe/Athens"))
+        query = _query(self._map_requests()[0])
+        low, high = (tuple(float(v) for v in query[k].split(",")) for k in ("min", "max"))
+        self.assertTrue(low[0] < 39.6294 < high[0] and low[1] < 22.4229 < high[1])
+        self.assertAlmostEqual(high[0] - low[0], 2 * tp.NEARBY_RADIUS_KM / 111.0, places=3)
+
+    def test_one_map_request_per_city_and_the_anchor_is_cached(self):
+        self.provider._resolve_place("Larissa", None)
+        self.provider._resolve_place("Larissa", None)
+        self.assertEqual(len(self._map_requests()), 1)
+
+    def test_no_usable_stop_falls_back_to_the_city_centre(self):
+        self.stops = [{"name": "Κέντρο", "lat": 39.6392, "lon": 22.4190, "modes": ["BUS"], "importance": 0.9},
+                      {"name": "Λιμάνι", "lat": 39.6400, "lon": 22.4200, "modes": ["FERRY"], "importance": 0.9}]
+        place = self.provider._resolve_place("Larissa", None)
+        self.assertEqual((place.lat, place.lon), self.CENTRE)
+
+    def test_a_failed_map_request_falls_back_to_the_centre_and_is_asked_again(self):
+        self.map_status = 500
+        self.assertEqual(self.provider._resolve_place("Larissa", None).lat, self.CENTRE[0])
+        self.map_status = None
+        self.assertEqual(self.provider._resolve_place("Larissa", None).lat, 39.6294)
+        self.assertEqual(len(self._map_requests()), 2)
+
+    def test_pick_nearby_anchor_rules(self):
+        def stop(name, lat, modes, importance=0.0):
+            return tp._Hit(lat, 22.42, None, "STOP", name, tuple(modes), importance)
+
+        def pick(hits):
+            found = tp._pick_nearby_anchor(hits, self.CENTRE)
+            return None if found is None else found.name
+
+        self.assertIsNone(pick([stop("Durak", 39.64, ["BUS"]), stop("Metro", 39.64, ["SUBWAY"])]))
+        self.assertIsNone(pick([stop("Uzak gar", 39.80, ["LONG_DISTANCE"])]))  # 18 km away
+        self.assertEqual(pick([stop("Banliyö", 39.639, ["SUBURBAN"], 0.1),
+                               stop("Ana gar", 39.63, ["LONG_DISTANCE"], 0.3)]), "Ana gar")  # importance first
+        self.assertEqual(pick([stop("Otogar", 39.64, ["COACH"], 0.9),
+                               stop("Gar", 39.62, ["REGIONAL_RAIL"], 0.1)]), "Gar")  # rail before coach
+        self.assertEqual(pick([stop("Şehir Otogarı", 39.65, ["BUS"])]), "Şehir Otogarı")  # named bus terminal
+
+    def test_a_ferry_pier_is_not_an_anchor(self):
+        pier = tp._Hit(38.2274, 21.7215, "Europe/Athens", "STOP", "Patras Fährterminal", ("FERRY",))
+        station = tp._Hit(38.2490, 21.7350, "Europe/Athens", "STOP", "Patras", ("SUBURBAN",))
+        self.assertIsNone(tp._pick_anchor([pier], (38.2466, 21.7346)))
+        self.assertEqual(tp._pick_anchor([pier, station], (38.2466, 21.7346)).name, "Patras")
+
+    def test_coach_terminal_retry_uses_the_nearby_stops(self):
+        terminal = {"name": "ΚΤΕΛ Λάρισας", "lat": 39.6600, "lon": 22.4300, "tz": "Europe/Athens",
+                    "modes": ["COACH"], "importance": 0.1}
+        self.stops = [self.STATION, terminal, {"name": "Στάση", "lat": 39.6700, "lon": 22.4300, "modes": ["BUS"]}]
+        primary = self.provider._resolve_place("Larissa", None)
+        found = self.provider._bus_anchor("Larissa", primary)
+        self.assertEqual((found.lat, found.lon), (39.66, 22.43))
+        self.assertEqual(len(self._map_requests()), 1)  # the stops were already cached
+
+
 class TimeConversionTests(unittest.TestCase):
     """UTC instants to local clock times, zone by zone, DST switch included."""
 

@@ -8,7 +8,7 @@ MOTIS, Transitous'un arkasındaki açık kaynak (MIT) toplu taşıma yönlendiri
 
 - Kurulum çalışıyor: TravelPlan'ın `TransitousProvider`'ı hiçbir kod değişikliği olmadan yerel MOTIS'e bağlandı ve gerçek TCDD seferleri döndürdü.
 - Maliyet küçük: Türkiye için içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB, çalışan sunucu ~0,4 GB RAM; Bulgaristan ve Yunanistan daha da küçük (aşağıda).
-- Deneme sağlayıcıda iki gerçek açık buldu, ikisi de düzeltildi: otogarı gardan uzak şehirler ve sunucunun tanımadığı Türkçe şehir adları (Bulgular 2 ve 5).
+- Deneme sağlayıcıda üç gerçek açık buldu, üçü de düzeltildi: otogarı gardan uzak şehirler, sunucunun tanımadığı Türkçe şehir adları ve başka alfabeyle yazılmış durak adları (Bulgular 2, 5 ve 7).
 - Harita (OpenStreetMap) zorunlu: harita olmadan sunucu koordinatla gelen isteğe sonuç vermiyor, TravelPlan da hep koordinat gönderiyor.
 - Tek hedefli bölge (Türkiye + Balkanlar + Orta Avrupa + İtalya) henüz ölçülmedi; önündeki engel donanım değil, birden çok ülke haritasını tek dosyada birleştirmek.
 
@@ -82,7 +82,8 @@ Bulgaristan (BDZ) ve Yunanistan (Hellenic Train), Türkçe adlarla:
 | Sofya → Plovdiv / Varna / Burgas / Ruse | 3'er sefer (ilk denemede 0; Bulgu 5) |
 | Plovdiv → Burgas | 3 sefer |
 | Atina ⇄ Selanik | 2'şer sefer (ilk denemede 0; Bulgu 5) |
-| Atina → Patras, Selanik → Dedeağaç, Atina → Larissa | 0 (Bulgu 7) |
+| Atina → Larissa, Larissa → Selanik | 2 ve 3 sefer (ilk denemede 0; Bulgu 7) |
+| Atina → Patras, Selanik → Dedeağaç | 0 (nedeni doğrulanmadı) |
 
 Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla aynı.
 
@@ -100,7 +101,7 @@ Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla 
 
 6. **İçe aktarma beklenenden çok ucuz.** Tarife kısmı ihmal edilebilir; maliyetin tamamı haritadan geliyor ve harita boyutuyla orantılı görünüyor (656 MB → 4,5 GB RAM, 1,4 GB disk). Kaba tahmin: hedef bölgenin tamamı (Türkiye + Balkanlar + Orta Avrupa + İtalya, birkaç GB harita) tek bir orta boy sunucuya sığar. Bu bir tahmindir, ölçüm değil.
 
-7. **Yunanca yazılmış durak adları hâlâ bulunamıyor.** Hellenic Train beslemesinde durak adları yalnız Yunan alfabesiyle ("Λάρισα", "Αλεξανδρούπολη"); şehir sözlüğümüzde bu yazımlar yok, Latin harfli adlar durak bulamıyor ve arama şehir merkezinden başlayıp boş dönüyor. Patras'ta ayrıca çapa olarak feribot iskelesi seçiliyor (raylı ya da otobüs modu aranmıyor; önceden var olan davranış). **Öneri (yapılmadı):** ad yerine konumla çapa bulmak: şehir merkezinin çevresindeki durakları MOTIS'in `/api/v1/map/stops` ucundan almak. Bu, yazım sorununu kökten çözer ve feribot iskelesini eler; Transitous'ta da çalışır.
+7. **Yunan alfabesiyle yazılmış durak adları bulunamıyordu.** Hellenic Train beslemesinde durak adları yalnız Yunan alfabesiyle ("Λάρισα", "Αλεξανδρούπολη"); Latin harfli hiçbir yazım durak bulamıyor, arama şehir merkezinden başlayıp boş dönüyordu. **Düzeltildi:** hiçbir yazım çapa vermezse sağlayıcı şehir merkezinin çevresindeki (8 km) durakları `/api/v1/map/stops` ucundan alıp en önemli garı, yoksa en önemli şehirlerarası otobüs durağını seçiyor. Atina → Larissa ve Larissa → Selanik artık sefer döndürüyor. Ayrıca feribot iskelesi artık çapa seçilmiyor (Patras'ta oluyordu). Selanik → Dedeağaç ve Atina → Patras hâlâ boş; nedeni doğrulanmadı (beslemede o hatta sefer olmayabilir).
 
 ## Lisans durumu (yalnız denenen bölge)
 
@@ -121,5 +122,5 @@ Bu kurulumla da kapanmayanlar (besleme yok): Türkiye'nin yerli otobüs firmalar
 1. ~~`bg` ve `gr` bölgelerini tek tek içe aktar.~~ Yapıldı.
 2. Linux/WSL/Docker üzerinde üç ülke haritasını birleştir, sınır ötesi rotayı dene (İstanbul → Sofya, Sofya → Selanik). Bu makinede WSL, Docker ve `osmium` yok; kurulmaları gerekir.
 3. Hedef bölgenin tamamını ölç; B yolu için sunucu boyutunu bu ölçümden çıkar.
-4. Bulgu 3'teki hız sınırı değişikliğine ve Bulgu 7'deki konumla çapa bulma önerisine karar ver.
+4. Bulgu 3'teki hız sınırı değişikliğine karar ver; Yunanistan'da boş kalan iki rotanın nedenini beslemeden doğrula.
 5. Besleme sahiplerinden ticari kullanım izinlerini sor (B kararından önce).
