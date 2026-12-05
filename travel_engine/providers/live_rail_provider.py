@@ -25,6 +25,7 @@ from typing import Callable, Dict, FrozenSet, Iterable, List, Optional, Sequence
 
 from travel_engine import fx
 from travel_engine.airports import CITY_NAMES, city_spellings, turkish_name
+from travel_engine.providers.bounded_cache import remember
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,8 @@ ROUTE_SEARCH_URL = "https://brn-ybus-pubapi.sa.cz/restapi/routes/search/simple"
 LOCATIONS_URL = "https://brn-ybus-pubapi.sa.cz/restapi/consts/locations"
 TIMEOUT_SECONDS = 8
 SEARCH_CACHE_TTL_SECONDS = 30 * 60
+# Searches kept in memory (_search_cache); when full the oldest goes (bounded_cache.remember).
+MAX_SEARCH_CACHE_ENTRIES = 256
 LOCATIONS_TTL_SECONDS = 24 * 60 * 60
 LOCATIONS_RETRY_SECONDS = 5 * 60
 OPERATOR = "RegioJet"
@@ -444,7 +447,7 @@ class LiveRailProvider:
                 if connections is None:
                     return None
                 with self._cache_lock:
-                    self._search_cache[key] = (self._clock(), connections)
+                    remember(self._search_cache, key, (self._clock(), connections), MAX_SEARCH_CACHE_ENTRIES)
 
             earliest = _minutes_of(earliest_dep_time) if earliest_dep_time else None
             rate = self.eur_try_rate

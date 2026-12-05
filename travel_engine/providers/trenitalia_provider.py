@@ -38,6 +38,7 @@ from zoneinfo import ZoneInfo
 
 from travel_engine import fx
 from travel_engine.airports import AirportDB, _city_table_country, city_spellings, provider_name
+from travel_engine.providers.bounded_cache import remember
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,8 @@ USER_AGENT = (
 )
 ROME = ZoneInfo("Europe/Rome")
 DEFAULT_CACHE_TTL_SECONDS = 30 * 60
+# Searches kept in memory (_search_cache); when full the oldest goes (bounded_cache.remember).
+MAX_SEARCH_CACHE_ENTRIES = 256
 LOCATION_TTL_SECONDS = 7 * 24 * 3600
 DEFAULT_MIN_INTERVAL_SECS = 1.0
 BLOCK_COOLDOWN_SECONDS = 15 * 60
@@ -508,7 +511,7 @@ class TrenitaliaProvider:
             raise self._record_failure(200, f"unexpected response: {exc}")
         segments = segments[:max_results]
         with self._lock:
-            self._search_cache[key] = (now, segments)
+            remember(self._search_cache, key, (now, segments), MAX_SEARCH_CACHE_ENTRIES)
         return list(segments)
 
     def _parse_solutions(

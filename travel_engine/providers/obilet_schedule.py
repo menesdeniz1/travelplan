@@ -36,12 +36,15 @@ from travel_engine.providers.obilet_fares import (
     _sleep,
     route_url,
 )
+from travel_engine.providers.bounded_cache import remember
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
 
 SOURCE = "obilet_page"
 MAX_BYTES = 4_000_000
+# Route pages kept in memory (_cache); when full the oldest goes (bounded_cache.remember).
+MAX_CACHE_ENTRIES = 256
 SCHEDULE_NOTE = "saatler obilet genel listesinden, tarihi doğrulayın"
 
 
@@ -254,7 +257,7 @@ class ObiletScheduleProvider:
 
     def _cache_put(self, url: str, segs: List[ScheduledSegment]) -> None:
         with _SHARED.lock:
-            self._cache[url] = (_now(), list(segs))
+            remember(self._cache, url, (_now(), list(segs)), MAX_CACHE_ENTRIES)
 
 
 def dataclasses_replace_date(seg: ScheduledSegment, date_str: str) -> ScheduledSegment:

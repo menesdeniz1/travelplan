@@ -1,3 +1,4 @@
+import contextlib
 import dataclasses
 import functools
 import logging
@@ -322,8 +323,10 @@ class RailBusProvider:
         # In-memory whole-day answers: key -> (expires_at, segments). Same lifetimes as the persistent cache.
         self._memo: Dict[tuple, Tuple[float, List["ScheduledSegment"]]] = {}
         self._memo_lock = threading.Lock()
-        # One lock per key so that concurrent searches for the same pair and day ask a source once.
-        self._key_locks: Dict[tuple, threading.Lock] = {}
+        # One lock per key so that concurrent searches for the same pair and day ask a source once:
+        # key -> [lock, users]. users counts the threads holding or waiting for the lock; the entry goes
+        # when the last one leaves (see _key_lock). Guarded by _memo_lock.
+        self._key_locks: Dict[tuple, List[Any]] = {}
         self._stats_lock = threading.Lock()
         self._stats_source_calls = Counter()
         self._stats_cache_hits = 0
@@ -845,12 +848,27 @@ class RailBusProvider:
         return (source, ground_cache_module.norm_place(origin), ground_cache_module.norm_place(dest),
                 date_str, anchor, ground_cache_module.coords_text(from_coord, to_coord))
 
-    def _key_lock(self, key: tuple) -> threading.Lock:
+    @contextlib.contextmanager
+    def _key_lock(self, key: tuple):
+        """Hold the one lock of ``key`` for the ``with`` block; the lock is forgotten when nobody uses it.
+
+        A thread registers (users + 1) under ``_memo_lock`` before it waits, and unregisters after it lets
+        go. The entry is removed only when users drops to 0, i.e. no thread holds or waits for that lock,
+        so every thread interested in ``key`` at the same time shares the same lock.
+        """
         with self._memo_lock:
-            lock = self._key_locks.get(key)
-            if lock is None:
-                lock = self._key_locks[key] = threading.Lock()
-            return lock
+            entry = self._key_locks.get(key)
+            if entry is None:
+                entry = self._key_locks[key] = [threading.Lock(), 0]
+            entry[1] += 1
+        try:
+            with entry[0]:
+                yield
+        finally:
+            with self._memo_lock:
+                entry[1] -= 1
+                if entry[1] == 0:
+                    del self._key_locks[key]
 
     def _ttl_for(self, count: int) -> float:
         if self.ground_cache is not None:
