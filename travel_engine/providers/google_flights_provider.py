@@ -1805,11 +1805,21 @@ class GoogleFlightsProvider:
 
         # One search = one browser page. The slot caps concurrent pages (and so Chromium work)
         # across every caller in this process: UI searches, route engine and daemon.
+        # The unit is taken before the slot wait so a quota refusal answers at once; when no page follows
+        # (no slot in time, or another process cached the result meanwhile) it is given back (O-5).
         slots = _browser_slots()
         if not slots.acquire(timeout=BROWSER_SLOT_WAIT_SECS):
             logger.warning("No browser slot free for %s -> %s after %.0f s", origin, destination, BROWSER_SLOT_WAIT_SECS)
+            self._refund_budget(priority)
             self._finish_search(meta, "error", 0, None, "busy")
             return raw_results
+        # Identical searches of this process are joined before this point (O-3); the disk cache may still
+        # have been filled by another process (python daemon_tracker.py --loop) during the slot wait.
+        cached = self._cached_results(query) if store is not None else None
+        if cached is not None:
+            slots.release()
+            self._refund_budget(priority)
+            return cached
         t_start = time.monotonic()
         try:
             state = self._run_scrape(google_url, is_one_way, cal_key, now_ts, want_calendar=want_calendar)
@@ -1865,6 +1875,18 @@ class GoogleFlightsProvider:
             self._remember(cache_key, now_ts, filtered_results)
 
         return filtered_results
+
+    @staticmethod
+    def _refund_budget(priority: str) -> None:
+        """Give back the quota unit of a search that loaded no page after all."""
+        from travel_engine.google_budget import get_google_budget
+        budget = get_google_budget()
+        refund = getattr(budget, "refund", None)
+        if callable(refund):
+            try:
+                refund(priority)
+            except Exception:
+                logger.warning("Google budget unit could not be given back", exc_info=True)
 
     def _remember(self, cache_key: str, now_ts: float, results: List[Dict[str, Any]]) -> None:
         """Store results in the in-memory cache (L1), evicting the oldest entries beyond 100."""

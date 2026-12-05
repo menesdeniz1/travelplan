@@ -207,6 +207,11 @@ class _LazySearchLog:
             return 0
         return self._opened().google_page_loads_since(since_iso)
 
+    def google_flight_pages_since(self, since_iso: str):
+        if self._log is None and not os.path.exists(self._path):
+            return 0
+        return self._opened().google_flight_pages_since(since_iso)
+
 
 def _start_background(target, *args) -> threading.Thread:
     """Run target(*args) on a daemon thread so the caller never waits for network I/O."""
@@ -294,6 +299,20 @@ daemon_tracker = DaemonTracker(
     trip_planner=trip_planner,
     rail_provider=rail_provider,
 )
+
+def _seed_google_budget() -> bool:
+    """At server start, fill the Google quota counters with this hour's and today's pages from the search log.
+
+    The counters are in memory only; without this a restart would hand out a fresh hour and day of quota.
+    No log (or an unreadable one) leaves them at 0, as before.
+    """
+    from travel_engine.google_budget import get_google_budget
+    try:
+        return get_google_budget().seed_from_log(search_log)
+    except Exception as e:
+        logger.warning("Google budget counters could not be filled from the search log: %s", e)
+        return False
+
 
 # Held while an /api/trip-search runs: one trip search at a time from the web UI (O-3).
 _trip_search_lock = threading.Lock()
@@ -1434,6 +1453,9 @@ if __name__ == "__main__":
         observations.prune()
     except Exception as e:
         logger.warning("[Observations] Startup prune failed: %s", e)
+
+    # Google quota counters survive a restart: refilled from the search log (O-5)
+    _seed_google_budget()
 
     # Start 7/24 background price monitoring loop
     import threading

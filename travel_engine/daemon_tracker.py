@@ -413,7 +413,11 @@ class DaemonTracker:
         now_fn: Optional[Callable[[], datetime]] = None,
     ):
         self._now = now_fn or datetime.now
-        self.tracker = tracker or PriceTracker(storage_path=os.path.join(BASE_DIR, "watches.json"))
+        # Scan order of scan_all_watches (_fair_order), in memory only: the number of full scans so far and,
+        # per watch id, the full scan of its last scan not refused by the Google quota.
+        self._full_scans = 0
+        self._checked_in_scan: Dict[str, int] = {}
+        self.tracker =tracker or PriceTracker(storage_path=os.path.join(BASE_DIR, "watches.json"))
         self.notifier = notifier or AlertNotifier()
         # Pass the server's provider in to share its flight cache.
         self.provider = provider if provider is not None else GoogleFlightsProvider()
@@ -1061,6 +1065,31 @@ class DaemonTracker:
             kwargs["option_kind"] = kind
         return kwargs
 
+    def _mark_checked(self, watch: TripWatch) -> None:
+        """Remember that `watch` was scanned in the current full scan (a quota-refused scan does not count)."""
+        self._checked_in_scan[watch.id] = self._full_scans
+
+    def _fair_order(self, watches: List[TripWatch]) -> List[TripWatch]:
+        """The order of one full scan, so a Google quota that runs out mid-scan starves no watch.
+
+        Watches whose last real scan is oldest come first: the full scan number of a watch's last scan the
+        quota did not refuse (0: none in this process). Among equals the stored order is rotated by one
+        place per full scan, so the first watch changes from one full scan to the next. Only the scan order
+        changes: the stored watches, their ids and their order are untouched. In memory only: after a
+        restart every watch is equal again and the first full scan starts with the first stored watch.
+        """
+        self._full_scans += 1
+        count = len(watches)
+        if count < 2:
+            return list(watches)
+        shift = (self._full_scans - 1) % count
+        keyed = [
+            (self._checked_in_scan.get(watch.id, 0), (index - shift) % count, watch)
+            for index, watch in enumerate(watches)
+        ]
+        keyed.sort(key=lambda item: (item[0], item[1]))
+        return [watch for _, _, watch in keyed]
+
     def scan_all_watches(self) -> List[Dict[str, Any]]:
         """Scan all active watches and return scan summaries."""
         # prune=True drops watches deleted by another process (e.g. the server),
@@ -1072,13 +1101,15 @@ class DaemonTracker:
 
         results = []
         today_str = self._now().strftime("%Y-%m-%d")
-        for watch in active_watches:
+        for watch in self._fair_order(active_watches):
             if _watch_is_past(watch, today_str):
                 logger.info(f"Watch {watch.id} skipped: departure date is in the past")
                 results.append({"watch_id": watch.id, "status": "past_dates", "triggered": False})
                 continue
             res = self.scan_watch(watch)
             results.append(res)
+            if not (isinstance(res, dict) and res.get("status") == STATUS_QUOTA):
+                self._mark_checked(watch)
             # Short sleep between queries to avoid high server strain
             time.sleep(1)
 
