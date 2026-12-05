@@ -74,14 +74,14 @@ class _Net:
             raise urllib.error.HTTPError(url, self.status, "fake", {}, None)
         if self.raw is not None:
             return _FakeResponse(self.raw)
-        if "/api/v1/plan" in url:
+        if "/api/v6/plan" in url:
             return _FakeResponse(self.plan_body)
         if "/api/v1/geocode" in url:
             return _FakeResponse(self.geocode_body)
         raise urllib.error.URLError(f"unexpected URL {url}")
 
     def plan_calls(self):
-        return [r for r in self.calls if "/api/v1/plan" in r.full_url]
+        return [r for r in self.calls if "/api/v6/plan" in r.full_url]
 
     def geocode_calls(self):
         return [r for r in self.calls if "/api/v1/geocode" in r.full_url]
@@ -730,10 +730,34 @@ class HealthTests(_ProviderCase):
         json.dumps(self.provider.health_status(), allow_nan=False)
 
 
+class V6ResponseTests(unittest.TestCase):
+    """A real /api/v6/plan response (see the fixture's ``_capture_note``) is read like the v1 one."""
+
+    def setUp(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "transitous",
+                            "plan_v6_milano_venezia_2026-12-15.json")
+        with open(path, encoding="utf-8") as handle:
+            self.payload = json.load(handle)
+        self.day = date(2026, 12, 15)
+
+    def test_journeys_with_one_change_are_kept(self):
+        self.assertEqual([it["transfers"] for it in self.payload["itineraries"]], [0, 0, 1, 0, 0, 1])
+        journeys = tp._parse_plan(self.payload, self.day, 1)
+        self.assertEqual(len(journeys), 6)
+        self.assertEqual([j.departure_time for j in journeys],
+                         ["08:13", "08:43", "09:00", "09:43", "10:02", "10:08"])
+        self.assertTrue(all(j.mode == "train" for j in journeys))
+        self.assertTrue(all(j.origin_station_name and j.dest_station_name for j in journeys))
+
+    def test_max_transfers_zero_keeps_the_direct_journeys_only(self):
+        journeys = tp._parse_plan(self.payload, self.day, 0)
+        self.assertEqual([j.departure_time for j in journeys], ["08:13", "08:43", "09:43", "10:02"])
+
+
 class BaseUrlTests(_ProviderCase):
     """Base URL: ``base_url`` argument, else TRAVELPLAN_TRANSITOUS_URL, else the public Transitous API."""
 
-    OWN = "https://motis.example.test/api/v1"
+    OWN = "https://motis.example.test/api"
 
     def _without_url_env(self):
         env = mock.patch.dict(os.environ)
@@ -748,10 +772,10 @@ class BaseUrlTests(_ProviderCase):
     def test_default_base_url_is_unchanged(self):
         self._without_url_env()
         provider = self._make()
-        self.assertEqual(tp.API_BASE, "https://api.transitous.org/api/v1")
+        self.assertEqual(tp.API_BASE, "https://api.transitous.org/api")
         self.assertEqual(provider.base_url, tp.API_BASE)
         url = self._plan_url(provider)
-        self.assertTrue(url.startswith("https://api.transitous.org/api/v1/plan?"), url)
+        self.assertTrue(url.startswith("https://api.transitous.org/api/v6/plan?"), url)
         provider.search("Milano", "Zzyzx Stop", _DAY, from_coord=MILANO)
         self.assertEqual(self.net.geocode_calls()[-1].full_url,
                          "https://api.transitous.org/api/v1/geocode?text=Zzyzx+Stop")
@@ -767,12 +791,12 @@ class BaseUrlTests(_ProviderCase):
         provider = self._make(base_url=self.OWN + "/")  # trailing slash is removed
         self.assertEqual(provider.base_url, self.OWN)
         url = self._plan_url(provider)
-        self.assertTrue(url.startswith(self.OWN + "/plan?"), url)
+        self.assertTrue(url.startswith(self.OWN + "/v6/plan?"), url)
         query = _query(self.net.plan_calls()[-1])
         self.assertEqual(query["transitModes"], "RAIL,BUS,COACH")
         self.assertEqual(query["fromPlace"], "45.464200,9.190000")
         provider.search("Milano", "Zzyzx Stop", _DAY, from_coord=MILANO)
-        self.assertEqual(self.net.geocode_calls()[-1].full_url, self.OWN + "/geocode?text=Zzyzx+Stop")
+        self.assertEqual(self.net.geocode_calls()[-1].full_url, self.OWN + "/v1/geocode?text=Zzyzx+Stop")
 
     def test_environment_variable_sets_the_base_url(self):
         self._without_url_env()
@@ -780,14 +804,24 @@ class BaseUrlTests(_ProviderCase):
         provider = tp.TransitousProvider(min_interval_secs=0, airport_db=self.airports,
                                          anchor_cache_path=None)
         self.assertEqual(provider.base_url, self.OWN)
-        self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/plan?"))
+        self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/v6/plan?"))
+
+    def test_a_version_path_in_the_given_base_url_is_dropped(self):
+        # older configurations gave ".../api/v1"; plan must still go to v6 and geocode to v1
+        self._without_url_env()
+        for given in (self.OWN + "/v1", self.OWN + "/v1/", self.OWN + "/v6"):
+            provider = self._make(base_url=given)
+            self.assertEqual(provider.base_url, self.OWN, given)
+            self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/v6/plan?"), given)
+        os.environ[tp.ENV_URL] = self.OWN + "/v1"
+        self.assertEqual(self._make().base_url, self.OWN)
 
     def test_argument_overrides_the_environment_variable(self):
         self._without_url_env()
         os.environ[tp.ENV_URL] = "https://env.example.test/api/v1"
         provider = self._make(base_url=self.OWN)
         self.assertEqual(provider.base_url, self.OWN)
-        self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/plan?"))
+        self.assertTrue(self._plan_url(provider).startswith(self.OWN + "/v6/plan?"))
         self.assertFalse(any("env.example.test" in r.full_url for r in self.net.calls))
 
 

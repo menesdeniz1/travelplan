@@ -53,7 +53,7 @@ Faz 1'den kalan açıklar:
 6. ~~**Ölü kod.**~~ Silindi; sağlık kaydı testleri `search` yolu üzerinden yeniden yazıldı.
 7. **Para modeli yarım:** arayüz ve Telegram hâlâ `*_try` okuyor; `cost_breakdown` kalemlerinin Money eşi yok; obilet "başlayan" fiyatının özgün birimi saklanmıyor. `*_try` alanları Faz 4'te (API v2) kaldırılabilir.
 8. `DaemonTracker`, `FlightProvider` sözleşmesinde olmayan `_build_google_url` çağırıyor. (`_country_of` ve Google aktarma şehri tablosu merkez tablolara bağlandı; merkez tabloların bilmediği adlar küçük yerel istisna listelerinde.)
-9. **`TransitousProvider`** taban URL'si artık ayarlanabilir (`base_url` parametresi, `TRAVELPLAN_TRANSITOUS_URL`). **Açık kalan:** eski `/api/v1/plan` ucunu kullanıyor (güncel `/api/v6/plan`; `maxTransfers` anlamı değişti); sürüm geçişi yanıt biçimi canlı doğrulanarak yapılmalı (Faz 2 kara yolu işinin ön koşulu).
+9. **`TransitousProvider`** taban URL'si artık ayarlanabilir (`base_url` parametresi, `TRAVELPLAN_TRANSITOUS_URL`). Plan ucu `/api/v6/plan`'a geçirildi (5 Aralık 2026, canlı yanıtla doğrulandı): v1 `maxTransfers=1` ile yalnız aktarmasız yolculuk döndürüyordu, v6 tek aktarmalıları da veriyor; yanıt biçimi aynı. Geocode `/api/v1/geocode`'da kaldı (v6'da yok). **Açık kalan:** arayüzde transitous.org/sources atıf bağlantısı yok.
 
 ## Google katmanı gözlemleri (4 Aralık 2026, canlı)
 
