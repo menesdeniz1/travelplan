@@ -20,6 +20,22 @@ is too long for the router. The search therefore starts at a station: the ``HUB_
 the city has one, else the best geocode STOP within ``ANCHOR_RADIUS_KM`` of the city centre (anchors are
 cached for ``ANCHOR_TTL_SECONDS``, in memory and in an optional JSON file), else the city centre.
 
+Other spellings: a server only knows the names its data has. An own MOTIS with Bulgarian data found no
+stop for "Sofya" (the Turkish name) but found the station for "Sofia" (2026-12-05), so the search started
+at the city centre, 1.7 km from the station, and returned nothing. When a name gives no anchor, the other
+known spellings of the city (``airports.city_spellings``) are geocoded in turn until one does. The result
+is cached under the name that was asked, so this costs a few geocode requests per city per 30 days.
+
+Second anchor (coach terminal): one anchor per city is not enough where the coach terminal is far from
+the railway station. İzmir's anchor is Basmane station, the coach terminal is 7 km away, and Antalya ->
+İzmir returned nothing although the feed has direct coaches (own MOTIS, 2026-12-05). When the first plan
+request returns no itinerary, the search is repeated once between the coach-terminal anchors
+(``_pick_bus_anchor``: a bus/coach STOP at least ``BUS_ANCHOR_MIN_SEPARATION_KM`` from the first anchor);
+a side without one keeps its first anchor. Places given as coordinates are never moved. This costs at
+most one more plan request, and only for searches that would otherwise be empty; the first such search
+of a city may also geocode each of its spellings once (cached ``GEOCODE_TTL_SECONDS``), also for a
+``HUB_STATIONS`` city, which is not geocoded otherwise.
+
 The provider does nothing until the environment variable ``TRAVELPLAN_TRANSITOUS=1`` is set
 (``is_enabled``). While disabled, ``can_resolve`` is False and ``search`` returns None without any
 network call. The Transitous usage policy asks for an identifying User-Agent, light load and no
@@ -54,7 +70,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from travel_engine.airports import AirportDB, haversine_km
+from travel_engine.airports import AirportDB, canonical_city, city_spellings, haversine_km
 from travel_engine.providers.rail_bus_provider import ScheduledSegment
 
 logger = logging.getLogger(__name__)
@@ -108,13 +124,25 @@ HUB_STATIONS: Dict[str, Tuple[float, float, str]] = {
 # result) within this distance of the city centre. Anchors are kept for 30 days.
 ANCHOR_RADIUS_KM = 15.0
 ANCHOR_TTL_SECONDS = 30 * 24 * 3600
-ANCHOR_FILE_VERSION = 1
+# 2: anchors are looked up under every known spelling of a city; a version 1 "no anchor" entry would
+# keep that from happening for 30 days, so older files are ignored.
+ANCHOR_FILE_VERSION = 2
 # Optional on-disk anchor cache (small JSON). It lives in the OS temp directory, never in the repo.
 DEFAULT_ANCHOR_CACHE_PATH = os.path.join(tempfile.gettempdir(), "travelplan_transitous_anchors.json")
 # Station words in the names of major stations (English, German, Italian, French, Spanish, Hungarian, Dutch).
 _STATION_NAME = re.compile(
     r"(?<![^\W\d_])(centrale|central|centraal|hbf|hl\.\s?n\.|hauptbahnhof|bahnhof|gare|station|stazione"
     r"|estaci[oó]n|keleti|nyugati|termini)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+# A second anchor for coach terminals (see the module docstring): a bus/coach STOP this far or farther
+# from the first anchor. Nearer ones are within walking distance of it and add nothing.
+BUS_ANCHOR_MIN_SEPARATION_KM = 1.0
+# Words for a coach terminal in stop names (English, Turkish, German, Italian, Spanish, Romanian, Bulgarian,
+# Serbo-Croatian, Greek KTEL).
+_BUS_STATION_NAME = re.compile(
+    r"(?<![^\W\d_])(bus|coach|otogar[ıi]?|terminal[ıi]?|busbahnhof|zob|autostazione|autobuses|autogar[aă]"
+    r"|автогара|autobuska|autobusni|ktel|κτελ)(?![^\W\d_])",
     re.IGNORECASE,
 )
 # Modes that mark a rail station (used to prefer the station over a bus stop of the same city).
@@ -320,6 +348,44 @@ def _pick_anchor(hits: List[_Hit], reference: Tuple[float, float]) -> Optional[_
     return best
 
 
+def _pick_bus_anchor(hits: List[_Hit], reference: Tuple[float, float], primary: _Place) -> Optional[_Hit]:
+    """The coach terminal to retry from: a STOP that is a bus stop by its modes, or by its name when no
+    modes are given (an "Airport Terminal 1" or a ferry terminal has modes, and they are not bus), has no rail
+    mode, lies within ``ANCHOR_RADIUS_KM`` of the reference point and at least
+    ``BUS_ANCHOR_MIN_SEPARATION_KM`` from the first anchor. Named terminals rank first, then the nearest."""
+    best: Optional[_Hit] = None
+    best_key: Optional[Tuple[int, float]] = None
+    for hit in hits:
+        if hit.kind != "STOP" or any(mode in RAIL_MODES for mode in hit.modes):
+            continue
+        is_bus = any(mode in BUS_MODES for mode in hit.modes)
+        named = _BUS_STATION_NAME.search(hit.name or "") is not None
+        if not is_bus and (hit.modes or not named):
+            continue
+        distance = haversine_km(reference[0], reference[1], hit.lat, hit.lon)
+        if distance > ANCHOR_RADIUS_KM:
+            continue
+        if haversine_km(primary.lat, primary.lon, hit.lat, hit.lon) < BUS_ANCHOR_MIN_SEPARATION_KM:
+            continue
+        key = (0 if named else 1, distance)
+        if best_key is None or key < best_key:
+            best, best_key = hit, key
+    return best
+
+
+def _name_variants(name: str) -> List[str]:
+    """The name as given, then the other known spellings of that city (canonical name first)."""
+    variants = [name]
+    canonical = canonical_city(name)
+    if canonical is not None:
+        seen = {_fold(name)}
+        for spelling in city_spellings(canonical):
+            if _fold(spelling) not in seen:
+                seen.add(_fold(spelling))
+                variants.append(spelling)
+    return variants
+
+
 def _reference_point(hits: List[_Hit]) -> Optional[Tuple[float, float]]:
     """Where the city is, when no city centre is known: its first PLACE result, else the first result."""
     for hit in hits:
@@ -336,7 +402,9 @@ def _read_anchor_file(path: str) -> Dict[str, Tuple[float, Optional[float], Opti
             data = json.load(f)
     except (OSError, ValueError, TypeError, RecursionError):
         return {}
-    raw = data.get("anchors") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or data.get("version") != ANCHOR_FILE_VERSION:
+        return {}  # written by another version of the anchor rules
+    raw = data.get("anchors")
     if not isinstance(raw, dict):
         return {}
     out: Dict[str, Tuple[float, Optional[float], Optional[float], Optional[str]]] = {}
@@ -653,7 +721,55 @@ class TransitousProvider:
         if (a.lat, a.lon) == (b.lat, b.lon):
             return []
         journeys = self._plan(a, b, day, _request_time(day, earliest, a), max_transfers)
+        if not journeys:
+            journeys = self._plan_between_bus_anchors(
+                origin, a, from_coord, dest, b, to_coord, day, earliest, max_transfers)
         return _segments(journeys, origin, dest, day, earliest, max_results)
+
+    def _plan_between_bus_anchors(
+        self,
+        origin: str,
+        a: _Place,
+        from_coord: Optional[Tuple[float, float]],
+        dest: str,
+        b: _Place,
+        to_coord: Optional[Tuple[float, float]],
+        day: date,
+        earliest: Optional[int],
+        max_transfers: int,
+    ) -> List[_Journey]:
+        """The retry of an empty search between the coach terminals (see the module docstring): one more
+        plan request when at least one side has such an anchor, else none. A failure here is recorded in
+        the health state and gives ``[]``: the first request did succeed, with no journeys."""
+        try:
+            a2 = None if from_coord is not None else self._bus_anchor(origin, a)
+            b2 = None if to_coord is not None else self._bus_anchor(dest, b)
+            if a2 is None and b2 is None:
+                return []
+            start, end = a2 or a, b2 or b
+            if (start.lat, start.lon) == (end.lat, end.lon):
+                return []
+            return self._plan(start, end, day, _request_time(day, earliest, start), max_transfers)
+        except _Failure:
+            return []
+
+    def _bus_anchor(self, name: str, primary: _Place) -> Optional[_Place]:
+        """The coach terminal of a place, away from its first anchor, or None. Each known spelling of the
+        place is geocoded until one gives a terminal; geocode results are cached (``GEOCODE_TTL_SECONDS``),
+        so the server is asked at most once per spelling in that time."""
+        centre = self._airports().city_center(name)
+        for variant in _name_variants(name):
+            hits = self._geocode_hits(variant)
+            if centre is not None:
+                reference: Optional[Tuple[float, float]] = (float(centre[0]), float(centre[1]))
+            else:
+                reference = _reference_point(hits)
+            if reference is None:
+                continue
+            found = _pick_bus_anchor(hits, reference, primary)
+            if found is not None:
+                return _Place(found.lat, found.lon, found.tz)
+        return None
 
     def _airports(self) -> AirportDB:
         if self._airport_db is None:
@@ -693,9 +809,13 @@ class TransitousProvider:
         if hit is not None and 0 <= now - hit[0] < ANCHOR_TTL_SECONDS:
             return None if hit[1] is None else _Place(hit[1], hit[2], hit[3])
 
-        hits = self._geocode_hits(name)
-        reference = (float(centre[0]), float(centre[1])) if centre is not None else _reference_point(hits)
-        found = _pick_anchor(hits, reference) if reference is not None else None
+        found = None
+        for variant in _name_variants(name):
+            hits = self._geocode_hits(variant)
+            reference = (float(centre[0]), float(centre[1])) if centre is not None else _reference_point(hits)
+            found = _pick_anchor(hits, reference) if reference is not None else None
+            if found is not None:
+                break
         entry = (now, None, None, None) if found is None else (now, found.lat, found.lon, found.tz)
         with self._lock:
             _remember(self._anchor_cache, key, entry)

@@ -2,12 +2,13 @@
 
 Yazım tarihi: 5 Aralık 2026. Faz 2 iş paketi F2-6 ([FAZ2_YOL_HARITASI.md](FAZ2_YOL_HARITASI.md)).
 
-MOTIS, Transitous'un arkasındaki açık kaynak (MIT) toplu taşıma yönlendiricisidir. Transitous ticari kullanıma kapalı olduğu için barındırılan ürün (B yolu) kendi MOTIS'ini çalıştırmak zorunda. Bu belge ilk denemeyi anlatır: **Türkiye, tek makine, yalnız şehirlerarası tren ve otobüs**.
+MOTIS, Transitous'un arkasındaki açık kaynak (MIT) toplu taşıma yönlendiricisidir. Transitous ticari kullanıma kapalı olduğu için barındırılan ürün (B yolu) kendi MOTIS'ini çalıştırmak zorunda. Bu belge ilk denemeleri anlatır: **Türkiye, Bulgaristan ve Yunanistan ayrı ayrı; tek makine; yalnız şehirlerarası tren ve otobüs**.
 
 ## Sonuç
 
 - Kurulum çalışıyor: TravelPlan'ın `TransitousProvider`'ı hiçbir kod değişikliği olmadan yerel MOTIS'e bağlandı ve gerçek TCDD seferleri döndürdü.
-- Türkiye için maliyet küçük: içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB, çalışan sunucu ~0,4 GB RAM.
+- Maliyet küçük: Türkiye için içe aktarma 25 sn, tepe RAM 4,5 GB, disk 1,4 GB, çalışan sunucu ~0,4 GB RAM; Bulgaristan ve Yunanistan daha da küçük (aşağıda).
+- Deneme sağlayıcıda iki gerçek açık buldu, ikisi de düzeltildi: otogarı gardan uzak şehirler ve sunucunun tanımadığı Türkçe şehir adları (Bulgular 2 ve 5).
 - Harita (OpenStreetMap) zorunlu: harita olmadan sunucu koordinatla gelen isteğe sonuç vermiyor, TravelPlan da hep koordinat gönderiyor.
 - Tek hedefli bölge (Türkiye + Balkanlar + Orta Avrupa + İtalya) henüz ölçülmedi; önündeki engel donanım değil, birden çok ülke haritasını tek dosyada birleştirmek.
 
@@ -30,9 +31,17 @@ TRAVELPLAN_TRANSITOUS_URL=http://127.0.0.1:8080/api
 - Sunucu yalnız `127.0.0.1`'i dinler. MOTIS varsayılanı `0.0.0.0`'dır (ağdaki herkese açık); betik bunu bilerek değiştirir.
 - Harita döşemeleri (tiles) kapalı: TravelPlan MOTIS'in haritasını göstermez, yalnız rota sorar.
 
-Bölgeler: `tr` (denendi), `bg` ve `gr` (tanımlı, denenmedi).
+Bölgeler: `tr`, `bg`, `gr` (üçü de denendi; her biri ayrı sunucu, aynı anda yalnız biri çalışır).
 
-## Ölçüm (Türkiye, 5 Aralık 2026)
+## Ölçüm (5 Aralık 2026)
+
+| Bölge | Harita | Besleme | İçe aktarma | Tepe RAM | Disk | Sunucu RAM |
+|---|---|---|---|---|---|---|
+| Türkiye | 656 MB | TCDD + FlixBus Türkiye (8,8 MB) | 25 sn | 4,5 GB | 1,4 GB | 0,42 GB |
+| Yunanistan | 344 MB | Hellenic Train (2,6 MB) | 13 sn | 3,3 GB | 0,78 GB | 0,21 GB |
+| Bulgaristan | 179 MB | BDZ (3,4 MB) | 8 sn | 2,0 GB | 0,34 GB | 0,14 GB |
+
+Üç ölçüm de haritayla kabaca orantılı: harita GB'ı başına ~7 GB tepe RAM, ~2 GB disk, ~40 sn. Ayrıntı (Türkiye):
 
 Makine: Windows 11, 16 çekirdek, 31 GB RAM.
 
@@ -62,8 +71,18 @@ TravelPlan üzerinden (`TransitousProvider.search`, 15 Aralık 2026):
 | İzmir → Ankara | 3 sefer (13–14 saat) |
 | İstanbul → Edirne | 1 sefer |
 | Ankara → Kars | 2 sefer (Doğu Ekspresi) |
-| İstanbul → Sofya | 0 (Bulgaristan verisi yüklü değil; beklenen) |
-| Antalya → İzmir | 0 (veri var, aşağıya bakın) |
+| İstanbul → Sofya | 0 (sınır ötesi; tek ülkelik sunucuda beklenen) |
+| Antalya → İzmir | ilk denemede 0, düzeltmeden sonra 3 sefer (Bulgu 2) |
+| Antalya → Ankara, Bodrum → İstanbul, Trabzon → Ankara, Bursa → İzmir | 3'er otobüs seferi (FlixBus Türkiye) |
+
+Bulgaristan (BDZ) ve Yunanistan (Hellenic Train), Türkçe adlarla:
+
+| Rota | Sonuç |
+|---|---|
+| Sofya → Plovdiv / Varna / Burgas / Ruse | 3'er sefer (ilk denemede 0; Bulgu 5) |
+| Plovdiv → Burgas | 3 sefer |
+| Atina ⇄ Selanik | 2'şer sefer (ilk denemede 0; Bulgu 5) |
+| Atina → Patras, Selanik → Dedeağaç, Atina → Larissa | 0 (Bulgu 7) |
 
 Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla aynı.
 
@@ -71,13 +90,17 @@ Fiyat her seferde boş: GTFS'te fiyat yok, bugünkü Transitous davranışıyla 
 
 1. **Harita olmadan koordinat çalışmıyor.** Yalnız tarifeyle kurulan sunucu durak kimliğiyle (`tcdd_98`) 6 sefer döndürdü; aynı durağın tam koordinatıyla 0. TravelPlan koordinat gönderdiği ve `/api/v1/geocode` kullandığı için sokak yönlendirme ve adres arama açık olmalı; ikisi de harita ister.
 
-2. **Otogar şehir merkezinden uzaksa sonuç çıkmıyor.** Antalya → İzmir için FlixBus verisinde günde en az 3 doğrudan sefer var (otogar koordinatlarıyla sorulunca geliyor), ama TravelPlan 0 döndürdü. Neden: sağlayıcı her şehir için tek bir "istasyon çapası" seçiyor; İzmir'de bu Basmane garı oluyor, otogar oradan 7 km. Bu açık Transitous'ta da aynen var, MOTIS'e özgü değil. **Öneri (yapılmadı, davranış değişikliği):** sağlayıcı şehir başına iki çapa tutsun (gar ve otogar) ve ikisini de denesin.
+2. **Otogar şehir merkezinden uzaksa sonuç çıkmıyor.** Antalya → İzmir için FlixBus verisinde günde en az 3 doğrudan sefer var (otogar koordinatlarıyla sorulunca geliyor), ama TravelPlan 0 döndürdü. Neden: sağlayıcı her şehir için tek bir "istasyon çapası" seçiyor; İzmir'de bu Basmane garı oluyor, otogar oradan 7 km. Bu açık Transitous'ta da aynen vardı, MOTIS'e özgü değil. **Düzeltildi:** ilk arama boş dönerse sağlayıcı aramayı bir kez de otogarlar arasında yineliyor (ilk çapadan en az 1 km uzaktaki otobüs durağı). Sınırı: ilk arama tren bulduysa otobüsler ayrıca aranmaz; ek istek yalnız boş aramalarda atılır.
 
 3. **Sağlayıcının hız sınırı kendi sunucuna da uygulanıyor.** `min_interval_secs` varsayılanı 1 sn; kendi MOTIS'inde gereksiz. Denemede 0 verildi. **Öneri:** taban URL yerel/özel olduğunda aralık 0 olsun ya da ayrı bir ortam değişkeniyle ayarlansın.
 
 4. **MOTIS tek harita dosyası alıyor.** Birden çok ülke için Geofabrik dosyaları önce birleştirilmeli (`osmium merge`). `osmium` Windows'ta hazır gelmiyor; Linux/WSL/Docker gerekir. Çok ülkeli denemenin önündeki tek gerçek engel bu.
 
-5. **İçe aktarma beklenenden çok ucuz.** Tarife kısmı ihmal edilebilir; maliyetin tamamı haritadan geliyor ve harita boyutuyla orantılı görünüyor (656 MB → 4,5 GB RAM, 1,4 GB disk). Kaba tahmin: hedef bölgenin tamamı (Türkiye + Balkanlar + Orta Avrupa + İtalya, birkaç GB harita) tek bir orta boy sunucuya sığar. Bu bir tahmindir, ölçüm değil.
+5. **Sunucu yalnız verisindeki adları tanıyor.** Bulgaristan sunucusu "Sofya" için durak bulamadı, "Sofia" için garı buldu; arama şehir merkezinden (gara 1,7 km) başladı ve boş döndü. **Düzeltildi:** bir ad çapa vermezse şehrin bilinen diğer yazımları (`airports.city_spellings`) sırayla deneniyor; sonuç 30 gün önbellekte.
+
+6. **İçe aktarma beklenenden çok ucuz.** Tarife kısmı ihmal edilebilir; maliyetin tamamı haritadan geliyor ve harita boyutuyla orantılı görünüyor (656 MB → 4,5 GB RAM, 1,4 GB disk). Kaba tahmin: hedef bölgenin tamamı (Türkiye + Balkanlar + Orta Avrupa + İtalya, birkaç GB harita) tek bir orta boy sunucuya sığar. Bu bir tahmindir, ölçüm değil.
+
+7. **Yunanca yazılmış durak adları hâlâ bulunamıyor.** Hellenic Train beslemesinde durak adları yalnız Yunan alfabesiyle ("Λάρισα", "Αλεξανδρούπολη"); şehir sözlüğümüzde bu yazımlar yok, Latin harfli adlar durak bulamıyor ve arama şehir merkezinden başlayıp boş dönüyor. Patras'ta ayrıca çapa olarak feribot iskelesi seçiliyor (raylı ya da otobüs modu aranmıyor; önceden var olan davranış). **Öneri (yapılmadı):** ad yerine konumla çapa bulmak: şehir merkezinin çevresindeki durakları MOTIS'in `/api/v1/map/stops` ucundan almak. Bu, yazım sorununu kökten çözer ve feribot iskelesini eler; Transitous'ta da çalışır.
 
 ## Lisans durumu (yalnız denenen bölge)
 
@@ -95,8 +118,8 @@ Bu kurulumla da kapanmayanlar (besleme yok): Türkiye'nin yerli otobüs firmalar
 
 ## Sıradaki adımlar
 
-1. `bg` ve `gr` bölgelerini tek tek içe aktar, aynı tabloyu doldur (anahtar ya da onay gerektirmez; ~520 MB indirme).
-2. Linux/WSL/Docker üzerinde üç ülke haritasını birleştir, sınır ötesi rotayı dene (İstanbul → Sofya, Sofya → Selanik).
+1. ~~`bg` ve `gr` bölgelerini tek tek içe aktar.~~ Yapıldı.
+2. Linux/WSL/Docker üzerinde üç ülke haritasını birleştir, sınır ötesi rotayı dene (İstanbul → Sofya, Sofya → Selanik). Bu makinede WSL, Docker ve `osmium` yok; kurulmaları gerekir.
 3. Hedef bölgenin tamamını ölç; B yolu için sunucu boyutunu bu ölçümden çıkar.
-4. Bulgular 2 ve 3'teki sağlayıcı değişikliklerine karar ver.
+4. Bulgu 3'teki hız sınırı değişikliğine ve Bulgu 7'deki konumla çapa bulma önerisine karar ver.
 5. Besleme sahiplerinden ticari kullanım izinlerini sor (B kararından önce).
