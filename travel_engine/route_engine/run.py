@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
@@ -90,7 +91,12 @@ class _Run(_CandidatesMixin, _PlanningMixin, _ChainsMixin):
     truncated: bool = False
     price_cache: Dict[Tuple[str, str], float] = field(default_factory=dict)
     tz_cache: Dict[str, str] = field(default_factory=dict)
+    # Unknown ({}) calendars the provider gave during this search, keyed (from, to, max_age_secs): see
+    # calendar_prices. Cleared after every batch of flight searches (a search can fill a calendar);
+    # guarded by _calendar_lock. Never shared between searches: every _Run starts with an empty one.
     _calendar_prices_memo: Dict[Tuple[str, str, Optional[float]], Dict[str, float]] = field(default_factory=dict)
+    _calendar_generation: int = 0
+    _calendar_lock: Any = field(default_factory=threading.Lock, repr=False, compare=False)
     _obs_min_price_memo: Dict[Tuple[str, str, str], Optional[float]] = field(default_factory=dict)
     # arrive_by / depart_after as aware UTC instants (set by bind_times): arrive_by is wall-clock time at the
     # destination, depart_after at the origin. arrive_by / depart_after above stay naive local times.

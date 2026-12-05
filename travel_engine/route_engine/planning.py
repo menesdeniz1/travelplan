@@ -209,6 +209,8 @@ class _PlanningMixin:
                 fetched = list(pool.map(_run_with_ctx, zip(contexts, items)))
         else:
             fetched = [self.fetch(*item) for item in items]
+        # The searches may have filled or changed calendars (see calendar_prices).
+        self.forget_calendar_prices()
         refused = 0
         if refused_before is not None:
             refused_after = quota_refusals(self.engine.flight_provider, priority)
@@ -273,19 +275,48 @@ class _PlanningMixin:
 
     def calendar_prices(self, frm: Tuple[str, Optional[str]], to: Tuple[str, Optional[str]],
                         max_age_secs: Optional[float] = None) -> Dict[str, float]:
-        """Known Google calendar minimum per date for the one-way route frm -> to ({} when unknown)."""
+        """Known Google calendar minimum per date for the one-way route frm -> to ({} when unknown).
+
+        An unknown calendar ({}) is memoised for this search (_calendar_prices_memo, keyed by the exact
+        provider call: from, to and max_age_secs when the provider takes it): it is the common answer (every
+        lookup of the lon_vie cassette) and the costly one (Google reads it from SQLite after a memory miss).
+        A known calendar is read from the provider each time, as before (its memory cache answers it).
+        A flight search can fill the calendar of its route, under any name the provider resolves to the same
+        route ("Viyana" / "VIE"), so run_batch drops the whole memo after every batch of flight searches
+        (forget_calendar_prices). A failed lookup is not memoised.
+        """
         getter = getattr(self.engine.flight_provider, "get_calendar_prices", None)
         if not callable(getter):
             return {}
+        with_age = max_age_secs is not None and _supports_kwarg(getter, "max_age_secs")
+        memo_key = (frm[0], to[0], max_age_secs if with_age else None)
+        with self._calendar_lock:
+            if memo_key in self._calendar_prices_memo:
+                self.count("calendar_memo_hits")
+                return {}
+            generation = self._calendar_generation
         try:
-            if max_age_secs is not None and _supports_kwarg(getter, "max_age_secs"):
+            if with_age:
                 prices = getter(frm[0], to[0], "oneway", max_age_secs=max_age_secs)
             else:
                 prices = getter(frm[0], to[0], "oneway")
         except Exception:
             logger.debug("Calendar lookup %s->%s failed", frm[0], to[0], exc_info=True)
             return {}
-        return prices if isinstance(prices, dict) else {}
+        self.count("calendar_calls")
+        result = prices if isinstance(prices, dict) else {}
+        if not result:
+            with self._calendar_lock:
+                # A flight batch that ended while this lookup ran may have filled the calendar: keep it unstored.
+                if generation == self._calendar_generation:
+                    self._calendar_prices_memo[memo_key] = {}
+        return result
+
+    def forget_calendar_prices(self) -> None:
+        """Drop the memoised calendars: called after flight searches, which can fill or change them."""
+        with self._calendar_lock:
+            self._calendar_prices_memo.clear()
+            self._calendar_generation += 1
 
     def calendar_price(self, frm: Tuple[str, Optional[str]], to: Tuple[str, Optional[str]], date: str) -> Optional[float]:
         price = self.calendar_prices(frm, to).get(date)
