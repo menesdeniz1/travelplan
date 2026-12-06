@@ -63,5 +63,8 @@ deploy/*.db-*
 .coverage
 coverage.xml
 
+# Claude Code local files (agent worktrees, local settings)
+.claude/
+
 # Local MOTIS trial (binary, OSM extract, feeds, imported data)
 .motis/

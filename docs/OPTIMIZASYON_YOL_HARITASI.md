@@ -72,6 +72,15 @@ Ne anlama geliyor:
 
 Ham çıktılar depoda değil (geçici klasör); tablo onların özetidir.
 
+### 6 Aralık canlı senaryo denemesi (sahibin isteğiyle, tek gezi araması)
+
+Atina → Prag, kalkış 26 veya 27 Ocak 2027, varış en geç 28 Ocak 12:00, tek girişli Schengen, kabin bagajı, yan rotalar açık, `TRAVELPLAN_HOTELS=1`. Arama 310 sn sürdü; 34 Google sayfası, 4 Google Haritalar sayfası.
+
+- **Google kısmen yanıt verdi:** 20 uçuş aramasının 5'i sonuç döndü (`ATH→PRG` iki tarih, `ATH→SOF`, `ATH→OTP`, `CIA→PRG`); 15'i `error`, 0 kart (5 Aralık'taki gibi sonuç bölümü hatası). Bütün yan varış adaylarına (`BER`, `VIE`, `BTS`, `KTW`, `KRK`) giden aramalar hata verdi.
+- **Sonuç:** 20 seçeneğin hepsi `ATH→PRG` uçuşu; yan rota yok. Schengen kuralı 16 zinciri eledi (ör. Belgrad aktarmalı en ucuz kart). En iyi seçenek 27 Ocak SKY express 08:15–09:55, bilet 4.273 ₺; bagaj ve transfer dahil 5.815 ₺.
+- **Aynı senaryonun dış bir araçla karşılaştırması** aynı uçuşu ve aynı bilet fiyatını buldu; ayrıca Viyana + FlixBus yan rotasını getirdi ve toplamı yaklaşık 21 € düşük hesapladı. Fark bizim tahminlerimizden geliyor (aşağıda "Açık kalan").
+- Durum geçici mi bilinmiyor; lisanslı kaynak gerekliliği (madde 3 yukarıda) geçerli.
+
 ### O-9'u varsayılan açmadan önce (yeniden kayıtta bakılacaklar)
 
 1. Anahtar açıkken altın test kasetlerle geçmiyor: sıra değişince kasette olmayan uçuş sorguları çıkıyor (`ath_prg` kaçak 110 → 124). Skor ve en ucuz isabeti 4/4, ama öne geçen sorguların çoğu boş döndüğü için bütçe 40'taki gerçek fayda ölçülemiyor.
@@ -98,6 +107,13 @@ Açık kalan:
 - Replay anahtarı `earliest_dep_time` içermiyor (yukarıdaki 2. madde); sonraki kayıtta eklenmesi değerlendirilmeli.
 - Yan varış adayından hedefe **aynı gün** uçuş araması planlanmıyor (yalnız ertesi gün); aynı gün bağlantısı, aday aynı zamanda kalkış tarafı adayıysa bulunuyor. Plana eklemek bütçe harcar; canlı izlerle karar verilmeli.
 - Sabit duraklı (via) kipte yan giriş adayından kalkan uçuş zincire giremiyor; plan böyle bir arama yapmadığı için bugün etkisi yok.
+
+6 Aralık senaryo karşılaştırmasından (doğrulanmadı, kaynaktan bakılmalı):
+
+- Havalimanı transfer tablosu kaba: Atina'da 24 saat çalışan X95 otobüsü (≈5,50 €) yok, metro ≈10 € ve metro kapalıyken taksi seçiliyor; Prag'da otobüs + metro bileti (46 CZK) yerine ≈3 € tahmin.
+- Kabin bagajı tahmini, bileti kabin valizini içeren tarifelerde (dış araç SKY express'in en düşük tarifesinde 8 kg dahil diyor) bagajı ikinci kez ekliyor olabilir.
+- Varış yerinde konaklama yok: son saatten önce varılınca o gecenin konaklaması isteğe bağlı olarak eklenebilir (bugün yalnız yoldaki gece beklemesi otelli).
+- Uçuş bilet bağlantısı yalnız Google Flights aramasını açıyor.
 
 ## Bulgular
 

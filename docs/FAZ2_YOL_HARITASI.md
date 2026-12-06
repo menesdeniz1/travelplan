@@ -13,7 +13,7 @@ Faz 2 bir deneme fazıdır. Varsayılan uçuş kaynağı faz boyunca Google olar
 
 ## Neden şimdi
 
-- Google 5 Aralık 2026'da projenin başsız tarayıcısına hiç uçuş sonucu vermedi (10 sayfalık deneme; geçici olup olmadığı bilinmiyor).
+- Google 5 Aralık 2026'da projenin başsız tarayıcısına hiç uçuş sonucu vermedi (10 sayfalık deneme); 6 Aralık'taki gezi aramasında 20 uçuş aramasının 15'i yine hata verdi ve yan rota bulunamadı. Geçici olup olmadığı bilinmiyor.
 - Google 4 Aralık 2026'da 2 sn aralıkla 10 sayfada engelledi; 5–6 sn aralıkta 33 sayfanın 7'si hata sayfasında bitti. Tek kullanıcıya yeter, çok kullanıcıya yetmez.
 - Otomasyon izini gizlemek bot tespitini atlatmaktır; yapılmayacak. Kalıcı çözüm yalnız lisanslı kaynaktır.
 - Faz 1 bitti: `FlightProvider` / `GroundSource` arayüzleri, `Money` (tutar + para birimi), kayıt/tekrar altyapısı ve USD/GBP dahil kur desteği hazır. Yeni kaynak eklemek artık motoru değiştirmeyi gerektirmiyor.
@@ -199,7 +199,7 @@ Kod süresi kaba tahminle 2–3 hafta; gerçek darboğaz sahibin adımları (hes
 | MOTIS donanımı beklenenden büyük | B maliyeti | Küçük bölgeyle başla, ölç |
 | GTFS besleme lisansları ticari kullanıma kapalı | B'de kapsam daralır | F2-6 lisans tablosu; yasaklı besleme B yapılandırmasından çıkar |
 | Golden kayıt sırasında Google bloğu | Karşılaştırma yarım kalır | 5–6 sn aralık, tek oturum, kayıt kaldığı yerden sürer; blok olursa 15 dk bekle |
-| Google başsız tarayıcıya sonuç vermiyor (5 Aralık 2026'da gözlendi: aynı adres normal tarayıcıda çalışıyor, başsız Chromium'da sonuç bölümü hata veriyor; bkz. [OPTIMIZASYON_YOL_HARITASI.md](OPTIMIZASYON_YOL_HARITASI.md) O-8 deneme notu) | F2-7'nin aynı gün Google kaydı yapılamaz | Kayıttan önce tek sayfalık yoklama. Sürüyorsa kapı karşılaştırması Kasım kasetleriyle (aynı gün değil; fiyat farkı ayrı raporlanır) yapılır ya da kapı tanımı sahibiyle yeniden kararlaştırılır. Tarayıcıyı gizlemek seçenek değildir |
+| Google başsız tarayıcıya sonuç vermiyor (5 Aralık 2026'da gözlendi, 6 Aralık'ta aramaların dörtte üçünde sürdü: aynı adres normal tarayıcıda çalışıyor, başsız Chromium'da sonuç bölümü hata veriyor; bkz. [OPTIMIZASYON_YOL_HARITASI.md](OPTIMIZASYON_YOL_HARITASI.md) O-8 deneme notu) | F2-7'nin aynı gün Google kaydı yapılamaz | Kayıttan önce tek sayfalık yoklama. Sürüyorsa kapı karşılaştırması Kasım kasetleriyle (aynı gün değil; fiyat farkı ayrı raporlanır) yapılır ya da kapı tanımı sahibiyle yeniden kararlaştırılır. Tarayıcıyı gizlemek seçenek değildir |
 
 ## Kapsam dışı
 
