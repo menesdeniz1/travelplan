@@ -82,7 +82,7 @@ Ham çıktılar depoda değil (geçici klasör); tablo onların özetidir.
 
 ### İşler sırasında bulunan küçükler
 
-Yapıldı (PR 42–44):
+Yapıldı (PR 42–44 ve sonrası):
 
 - FlixBus şehir ve Trenitalia istasyon önbellekleri 1024 girişle sınırlandı.
 - `ObiletFromPrices.reset_shared_state()` paylaşılan nesneyi yerinde temizliyor; sıfırlamadan sonra iki Obilet sağlayıcısı aynı hız sınırını paylaşmayı sürdürüyor (yalnız testlerden çağrılıyordu).
@@ -90,6 +90,7 @@ Yapıldı (PR 42–44):
 - Alt modül içe aktarma testi süreçleri eşzamanlı başlatıyor (~4,5 sn → < 1 sn); O-6'nın "3 sn üstü test yok" hedefi artık tutuyor.
 - `TRAVELPLAN_TRANSITOUS_MIN_INTERVAL`: kendi MOTIS sunucusu için istek aralığı (0 geçerli); `api.transitous.org` için 1 sn'nin altına inmez ([MOTIS_KURULUM.md](MOTIS_KURULUM.md) Bulgu 3).
 - Arayüzde Transitous veri kaynağı atfı ve bağlantısı (Faz 1 açığı 9).
+- Transitous'tan gelen tren/otobüs bacağında "Transitous" kaynak etiketi (`groundSourceTag`).
 - **Zincir kuralı hatası:** otomatik kipte motor, varış tarafındaki yan aday havalimanına uçakla inip aynı havalimanından yeniden uçan rotayı (ör. Prag → Bratislava → Viyana) kurmuyordu; planlama ise bu bağlantılar için ertesi gün sorguları atıyor, sonuçları kullanılamıyordu. Düzeltildi: kalışı olmayan yan varış adayında 180 dk kuralıyla devam uçuşu kurulur; bu yoldan kurulan zincir daha önce geçtiği havalimanına yeniden inemez. Altın skorlar ve bench ilk seçenekleri aynı; canlı veride kaç ek seçenek getirdiği kasetlerle ölçülemedi (kasetlerde ertesi gün kaydı yok).
 
 Açık kalan:
@@ -97,7 +98,6 @@ Açık kalan:
 - Replay anahtarı `earliest_dep_time` içermiyor (yukarıdaki 2. madde); sonraki kayıtta eklenmesi değerlendirilmeli.
 - Yan varış adayından hedefe **aynı gün** uçuş araması planlanmıyor (yalnız ertesi gün); aynı gün bağlantısı, aday aynı zamanda kalkış tarafı adayıysa bulunuyor. Plana eklemek bütçe harcar; canlı izlerle karar verilmeli.
 - Sabit duraklı (via) kipte yan giriş adayından kalkan uçuş zincire giremiyor; plan böyle bir arama yapmadığı için bugün etkisi yok.
-- `groundSourceTag` Transitous bacağına kaynak etiketi koymuyor (atıf satırı var, bacak etiketi yok).
 
 ## Bulgular
 

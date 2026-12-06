@@ -44,6 +44,21 @@ def _run_js(body: str) -> dict:
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed")
 class TestFrontendSmoke(unittest.TestCase):
+    def test_ground_source_tag_names_transitous(self):
+        out = _run_js(
+            """
+            out.transitous = groundSourceTag({ type: 'train', source: 'transitous' });
+            out.upper = groundSourceTag({ type: 'bus', source: 'Transitous' });
+            out.flixbus = groundSourceTag({ type: 'bus', source: 'flixbus' });
+            out.none = groundSourceTag({ type: 'train' });
+            """
+        )
+        self.assertIn('class="tp-source"', out["transitous"])
+        self.assertIn(">Transitous<", out["transitous"])
+        self.assertEqual(out["upper"], out["transitous"])
+        self.assertIn(">FlixBus<", out["flixbus"])
+        self.assertEqual(out["none"], "")
+
     def test_format_observed_at(self):
         out = _run_js(
             """
