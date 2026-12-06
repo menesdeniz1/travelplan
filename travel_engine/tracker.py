@@ -13,6 +13,7 @@ import json
 import logging
 import sqlite3
 import threading
+import uuid
 from datetime import datetime, timezone
 from typing import Dict, Optional, Any, List
 from .models import TripWatch
@@ -148,7 +149,9 @@ class PriceTracker:
         trip_query: Optional[Dict[str, Any]] = None,
         direct_budget_try: Optional[float] = None,
     ) -> TripWatch:
-        wid = watch_id or f"watch_{origin.lower()}_{destination.lower()}_{int(datetime.now(timezone.utc).timestamp())}"
+        # The random suffix keeps two watches on one route created in the same second apart
+        wid = watch_id or (f"watch_{origin.lower()}_{destination.lower()}_"
+                           f"{int(datetime.now(timezone.utc).timestamp())}_{uuid.uuid4().hex[:6]}")
         trip_query = dict(trip_query) if trip_query else None
         if trip_query and trip_query.get("depart_dates"):
             # Trip watches are keyed by their first departure date for display and listings
@@ -172,8 +175,16 @@ class PriceTracker:
         if current_price is not None:
             watch.add_reading(current_price)
         with self._lock:
+            previous = self.watches.get(wid)
             self.watches[wid] = watch
-            self.save()
+            if not self.save():
+                # Not stored: undo the in-memory change so the caller does not report a watch that a
+                # restart would lose
+                if previous is None:
+                    del self.watches[wid]
+                else:
+                    self.watches[wid] = previous
+                raise RuntimeError("Takip kaydedilemedi (veritabanına yazılamadı).")
         return watch
 
     def get_watch(self, watch_id: str) -> Optional[TripWatch]:
@@ -188,8 +199,8 @@ class PriceTracker:
                 return True
             return False
 
-    def save(self) -> None:
-        """Replace the stored watches with the in-memory ones, in one transaction."""
+    def save(self) -> bool:
+        """Replace the stored watches with the in-memory ones, in one transaction. False if it failed."""
         with self._lock:
             now = utc_now_iso()
             rows = [
@@ -204,6 +215,8 @@ class PriceTracker:
                     )
             except Exception:
                 logger.exception("Failed to save watches to %s", self.db_path)
+                return False
+            return True
 
     def load(self, prune: bool = False) -> None:
         """Merge watches from the store into memory.

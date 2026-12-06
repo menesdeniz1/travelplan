@@ -106,6 +106,8 @@ TRIP_MAX_FLEX_DAYS = 3          # flex_days: +-N days around each date
 TRIP_MIN_STAY_HOURS_MAX = 720.0 # min_stay_hours: minimum stay between outbound and return
 TRIP_MIN_STAY_MINS_MAX = 2880   # min_stay per named stop (48 h)
 TRIP_MAX_RETURN_DATES = 7
+PRICE_HISTORY_MAX_DAYS = 365    # /api/price-history?days=: one chart point per day
+WATCH_TRIP_TYPES = ("oneway", "roundtrip")
 
 def _default_search_log_path() -> str:
     """TRAVELPLAN_SEARCH_LOG, else search_log.db in the repo root (a per-process temp file in an isolated test run)."""
@@ -656,6 +658,12 @@ def _required_date(raw: Any, label: str) -> str:
     return _parse_trip_date(text)
 
 
+def _optional_date(raw: Any, label: str) -> Optional[str]:
+    """A YYYY-MM-DD date the request may leave out (missing, null or empty is None). Malformed raises ValueError."""
+    text = _text_field(raw, label)
+    return _parse_trip_date(text) if text else None
+
+
 def _chat_id_field(raw: Any) -> str:
     """Telegram chat id: a string, or a JSON integer (stored as text). Other types are rejected."""
     if isinstance(raw, bool):
@@ -776,7 +784,10 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
         host = self.headers.get("Host")
         if not host:
             return False
-        hostname = urllib.parse.urlsplit(f"//{host}").hostname
+        try:
+            hostname = urllib.parse.urlsplit(f"//{host}").hostname
+        except ValueError:  # e.g. "[::1" (unclosed IPv6 bracket)
+            return False
         return _known_host(hostname)
 
     def _serve_static(self, filename: str, content_type: str):
@@ -794,6 +805,73 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _live_flights_payload(self, origin: str, destination: str, dep_date: str,
+                              ret_date: Optional[str], trip_type: str) -> Dict[str, Any]:
+        """Body of GET /api/live-flights: the search, its price history and the date matrix."""
+        live_results = google_flights_provider.search_flights(
+            origin=origin,
+            destination=destination,
+            departure_date=dep_date,
+            return_date=ret_date if trip_type != "oneway" else None,
+            trip_type=trip_type,
+        )
+        cheapest_val = float(live_results[0]["total_price_try"]) if live_results else 0.0
+        cheapest_airline = live_results[0]["airline"] if live_results else "Havayolu"
+
+        if live_results and cheapest_val > 0:
+            price_history_mgr.record_price(
+                origin=origin,
+                destination=destination,
+                dep_date=dep_date,
+                trip_type=trip_type,
+                min_price=cheapest_val,
+                airline=cheapest_airline,
+            )
+
+        # Retrieve real Google Flights calendar prices if available
+        cal_prices = google_flights_provider.get_calendar_prices(origin, destination, trip_type)
+        if cal_prices:
+            # One transaction for the whole calendar, not one commit per day (O-10).
+            price_history_mgr.record_prices(
+                origin=origin,
+                destination=destination,
+                trip_type=trip_type,
+                prices=cal_prices,
+                airline="Google Flights",
+            )
+
+        history_points = price_history_mgr.get_history(
+            origin=origin,
+            destination=destination,
+            dep_date=dep_date,
+            trip_type=trip_type,
+            current_price=cheapest_val,
+            current_airline=cheapest_airline,
+        )
+
+        date_matrix = price_history_mgr.get_date_matrix(
+            origin=origin,
+            destination=destination,
+            dep_date=dep_date,
+            trip_type=trip_type,
+            current_min_price=cheapest_val,
+            cache_lookup=google_flights_provider.cache,
+            calendar_lookup=cal_prices,
+            current_airline=cheapest_airline,
+        )
+
+        return {
+            "origin": origin,
+            "destination": destination,
+            "departure_date": dep_date,
+            "return_date": ret_date if trip_type != "oneway" else None,
+            "trip_type": trip_type,
+            "count": len(live_results),
+            "flights": live_results,
+            "price_history": history_points,
+            "date_matrix": date_matrix,
+        }
+
     def do_OPTIONS(self):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -809,11 +887,12 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
-        # Block cross-site API reads (<img src=".../api/trip-search?..."> on another site would start scraping).
+        # Block API reads from other sites and other local ports (<img src=".../api/trip-search?..."> on
+        # another site, or on another localhost port, which browsers call "same-site", would start scraping).
         # Requests without Origin / Sec-Fetch-Site (curl, Telegram, older browsers) still pass; static files too.
         if path.startswith("/api/") and (
             not self._origin_allowed()
-            or (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site"
+            or (self.headers.get("Sec-Fetch-Site") or "").strip().lower() in ("cross-site", "same-site")
         ):
             self._send_json(403, {"status": "error", "message": "Bu kaynaktan gelen istek kabul edilmiyor."})
             return
@@ -832,69 +911,17 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"status": "error", "message": str(e)})
                 return
 
-            live_results = google_flights_provider.search_flights(
-                origin=origin,
-                destination=destination,
-                departure_date=dep_date,
-                return_date=ret_date if trip_type != "oneway" else None,
-                trip_type=trip_type,
-            )
-            cheapest_val = float(live_results[0]["total_price_try"]) if live_results else 0.0
-            cheapest_airline = live_results[0]["airline"] if live_results else "Havayolu"
-
-            if live_results and cheapest_val > 0:
-                price_history_mgr.record_price(
-                    origin=origin,
-                    destination=destination,
-                    dep_date=dep_date,
-                    trip_type=trip_type,
-                    min_price=cheapest_val,
-                    airline=cheapest_airline,
-                )
-
-            # Retrieve real Google Flights calendar prices if available
-            cal_prices = google_flights_provider.get_calendar_prices(origin, destination, trip_type)
-            if cal_prices:
-                # One transaction for the whole calendar, not one commit per day (O-10).
-                price_history_mgr.record_prices(
-                    origin=origin,
-                    destination=destination,
-                    trip_type=trip_type,
-                    prices=cal_prices,
-                    airline="Google Flights",
-                )
-
-            history_points = price_history_mgr.get_history(
-                origin=origin,
-                destination=destination,
-                dep_date=dep_date,
-                trip_type=trip_type,
-                current_price=cheapest_val,
-                current_airline=cheapest_airline,
-            )
-
-            date_matrix = price_history_mgr.get_date_matrix(
-                origin=origin,
-                destination=destination,
-                dep_date=dep_date,
-                trip_type=trip_type,
-                current_min_price=cheapest_val,
-                cache_lookup=google_flights_provider.cache,
-                calendar_lookup=cal_prices,
-                current_airline=cheapest_airline,
-            )
-
-            self._send_json(200, {
-                "origin": origin,
-                "destination": destination,
-                "departure_date": dep_date,
-                "return_date": ret_date if trip_type != "oneway" else None,
-                "trip_type": trip_type,
-                "count": len(live_results),
-                "flights": live_results,
-                "price_history": history_points,
-                "date_matrix": date_matrix,
-            })
+            try:
+                payload = self._live_flights_payload(origin, destination, dep_date, ret_date, trip_type)
+            except Exception as e:
+                logger.exception("Live flight search error")
+                self._send_json(500, {
+                    "status": "error",
+                    "message": "Uçuş araması sırasında hata oluştu.",
+                    "error": str(e),
+                })
+                return
+            self._send_json(200, payload)
             return
 
         elif path == "/api/price-history":
@@ -916,6 +943,10 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 days_range = int(query.get("days", [1])[0])
             except (ValueError, TypeError):
                 days_range = 1
+            if not 1 <= days_range <= PRICE_HISTORY_MAX_DAYS:
+                self._send_json(400, {"status": "error",
+                                      "message": f"Gün sayısı 1 ile {PRICE_HISTORY_MAX_DAYS} arasında olmalı."})
+                return
 
             history_points = price_history_mgr.get_history(
                 origin=origin,
@@ -1091,6 +1122,14 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"status": "error", "message": str(e)})
                 return
 
+            # Same one-search-at-a-time rule as /api/trip-search (O-3): a tour runs many trip searches
+            if not _trip_search_lock.acquire(blocking=False):
+                self._send_json(429, {
+                    "status": "error",
+                    "message": TRIP_SEARCH_BUSY_MESSAGE,
+                    "error": "busy",
+                })
+                return
             try:
                 from travel_engine.tour_explore import explore_tour
                 result = explore_tour(
@@ -1113,6 +1152,8 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                     "message": "Tur keşfi sırasında hata oluştu.",
                     "error": str(e),
                 })
+            finally:
+                _trip_search_lock.release()
             return
 
         elif path == "/api/clusters":
@@ -1224,9 +1265,11 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                     # NaN/Infinity would be stored and make GET /api/watches emit invalid JSON
                     if not math.isfinite(target_budget) or target_budget < 0:
                         raise ValueError("Hedef bütçe 0 veya daha büyük bir sayı olmalı.")
-                departure_date = payload.get("departure_date")
-                return_date = payload.get("return_date")
+                departure_date = _optional_date(payload.get("departure_date"), "Gidiş tarihi")
+                return_date = _optional_date(payload.get("return_date"), "Dönüş tarihi")
                 trip_type = payload.get("trip_type", "oneway")
+                if trip_type not in WATCH_TRIP_TYPES:
+                    raise ValueError("Yolculuk türü 'oneway' ya da 'roundtrip' olmalı.")
                 current_price = float(payload.get("current_price")) if payload.get("current_price") else None
                 if current_price is not None and (not math.isfinite(current_price) or current_price < 0):
                     raise ValueError("Güncel fiyat 0 veya daha büyük bir sayı olmalı.")
@@ -1277,6 +1320,9 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
                 })
             except (ValueError, TypeError) as e:
                 self._send_json(400, {"status": "error", "message": f"Geçersiz veri: {str(e)}"})
+            except RuntimeError as e:
+                logger.error("Watch could not be stored: %s", e)
+                self._send_json(500, {"status": "error", "message": str(e)})
             return
 
         elif path == "/api/watches/delete":
@@ -1305,11 +1351,12 @@ class TravelPlanAPIHandler(http.server.BaseHTTPRequestHandler):
             try:
                 bot_token = _text_field(payload.get("bot_token"), "Bot token")
                 chat_id = _chat_id_field(payload.get("chat_id"))
+                # "false" must not turn notifications on (bool("false") is True)
+                enabled = _strict_flag_field(payload, "enabled", "Bildirimler", True)
+                test_mode = _strict_flag_field(payload, "test", "Test", False)
             except ValueError as e:
                 self._send_json(400, {"status": "error", "message": str(e)})
                 return
-            enabled = bool(payload.get("enabled", True))
-            test_mode = bool(payload.get("test", False))
 
             current_cfg = notifier.config
             effective_token = bot_token if (bot_token and not bot_token.startswith("***")) else current_cfg.get("telegram_bot_token", "")
