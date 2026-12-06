@@ -2411,6 +2411,7 @@
       ['live', ['RegioJet', 'tp-source']],
       ['regiojet', ['RegioJet', 'tp-source']],
       ['flixbus', ['FlixBus', 'tp-source']],
+      ['transitous', ['Transitous', 'tp-source']],
       ['table', ['tablo (tahmini)', 'tp-flag']],
       ['estimate', ['tahmin', 'tp-flag']],
     ]);
