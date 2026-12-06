@@ -40,7 +40,7 @@ TRIP_QUERY_KEYS = (
     "depart_dates", "arrive_by", "depart_after", "via", "include_side_routes",
     "max_stops", "flight_search_budget", "min_stay_mins", "cabin_bag", "checked_bag", "flex_days",
     "return_dates", "return_arrive_by", "return_depart_after", "return_via", "min_stay_hours",
-    "real_data_only",
+    "real_data_only", "schengen_single_entry", "via_on_date", "return_via_on_date",
 )
 TRIP_ICONS = {"flight": "✈️", "train": "🚆", "bus": "🚌"}
 

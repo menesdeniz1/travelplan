@@ -76,7 +76,7 @@ class _IsolatedServer(unittest.TestCase):
 
 
 class CrossSiteGetTests(_IsolatedServer):
-    """1. API GETs from other websites are refused; header-less and same-site requests still work."""
+    """1. API GETs from other websites and other local ports are refused; header-less and same-origin requests work."""
 
     def test_foreign_origin_api_get_is_403(self):
         status, body = _run(_get("/api/clusters", {"Origin": "https://evil.example"}), "GET")
@@ -93,8 +93,14 @@ class CrossSiteGetTests(_IsolatedServer):
         status, _ = _run(_get("/api/clusters"), "GET")
         self.assertEqual(status, 200)
 
-    def test_same_origin_same_site_and_none_pass(self):
-        for value in ("same-origin", "same-site", "none"):
+    def test_sec_fetch_site_same_site_api_get_is_403(self):
+        # A page on another localhost port is "same-site": it must not start searches either
+        status, _ = _run(_get("/api/trip-search?origin=IST&destination=PRG",
+                              {"Sec-Fetch-Site": "same-site"}), "GET")
+        self.assertEqual(status, 403)
+
+    def test_same_origin_and_none_pass(self):
+        for value in ("same-origin", "none"):
             with self.subTest(value=value):
                 status, _ = _run(_get("/api/clusters", {"Sec-Fetch-Site": value}), "GET")
                 self.assertEqual(status, 200)
