@@ -31,6 +31,15 @@ The tests do not touch the network: providers are replaced with stubs or read ca
 - Single user, no authentication. Run it on your own machine; do not expose it to the internet.
 - Scope is Europe and Turkey.
 
+**How it works:**
+
+- `travel_engine/route_engine/`: the search engine. It resolves places to airports, plans a limited number of live flight searches across categories (direct, nearby airports, low-cost hubs) with a fixed budget share for each, skips a search when the route's calendar price already rules it out, and builds chains with a depth-first search over time-stamped legs. All instants are UTC; each leg keeps its IANA time zone for display and timetable reads. The algorithm is documented at the top of `travel_engine/route_engine/__init__.py`.
+- `travel_engine/providers/`: one module per data source behind a shared interface (`providers/base.py`). Google Flights runs in a pool of Playwright browsers owned by worker threads; parallel searches are reserved and ingested in queue order, so results do not depend on which search finishes first.
+- `server_v2.py`: a threaded HTTP server for the web UI (`static/`) and the REST API, plus the background watch scanner and the Telegram bot (`travel_engine/telegram_bot.py`). Watches, price history, alerts and caches live in SQLite.
+- `tests/`: unit and integration tests with stubbed providers, captured fixtures, and golden routes replayed offline through `travel_engine/replay.py`.
+
+**Authorship:** Mücahid Enes Deniz set the scope and roadmap (`docs/ROADMAP_V2.md`, `docs/ROADMAP_V3.md`) and merged the work. AI coding agents (Claude Code) wrote the code from task cards; every non-merge commit is authored or co-authored by Claude. Licence: MIT.
+
 **Note:** this is a tool for personal, non-commercial use. You are responsible for complying with the terms of use of every data source it contacts. The rest of this README is in Turkish.
 
 ---
