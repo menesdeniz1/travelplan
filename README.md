@@ -416,7 +416,6 @@ docs/FAZ2_YOL_HARITASI.md     Faz 2 iş paketleri
 docs/OPTIMIZASYON_YOL_HARITASI.md  Optimizasyon denetimi ve iş paketleri
 docs/MOTIS_KURULUM.md         Kendi MOTIS sunucusu denemesi
 docs/ARCHITECTURE.md          Mimari ve akışlar
-docs/examples/plan.md         Kabul örneği: eski seyahat planı (Gidiş 2 senaryosu)
 scripts/                      Windows ve macOS başlatma, otomatik başlatma; golden_record.py, bench_engine.py
 travel_engine/
   route_engine/               Rota motoru paketi (zincir araması, bütçe, puanlama); alt modüller:

@@ -86,7 +86,6 @@ Tek bir süreç çalışır: sunucu. Telegram, tarama ve HTTP istekleri aynı s�
 | `travel_engine/telegram_bot.py` | Telegram komutları (long polling) ve yanıt biçimleme. |
 | `travel_engine/search_log.py` | `search_log.db`: her canlı arama kaydı, 180 gün ve 50.000 satır sınırı. |
 | `static/index.html`, `static/css/app.css`, `static/js/app.js` | Arayüz. Sunucu yalnızca bu üç dosyayı, açık bir listeyle (`STATIC_FILES`), `Cache-Control: no-cache` ile sunar. |
-| `docs/examples/plan.md` | Kabul örneği: eski seyahat planı ("Gidiş 2" senaryosu). Kod tarafından okunmaz. |
 
 ---
 
