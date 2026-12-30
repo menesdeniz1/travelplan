@@ -1,20 +1,64 @@
 # TravelPlan
 
-## In English
+Self-hosted route and fare search for trips within Europe and Turkey. Besides direct flights, it looks for chains that fly to a nearby airport and continue by train or bus (for example Athens to Bratislava by plane, then on to Prague by train), compares them by total cost, travel time and connection risk, and can watch a trip and send a Telegram alert when the price falls within your budget.
 
-TravelPlan is a personal route and fare tracker for trips within Europe, Turkey included. Besides direct flights, it builds chains that combine a flight to a nearby airport with a train or bus leg (for example Athens ✈ Bratislava 🚆 Prague), ranks the options by total cost and connection risk, keeps price watches locally and can send Telegram alerts when a price drops. It only searches and links to official sales sites; it does not sell tickets, take payments or store credentials.
+It is a personal, single-user tool with a Turkish web interface and Telegram bot. It does not sell tickets or take payments; it links to Google Flights and to operator websites.
 
-**Run it** (CI uses Python 3.12 on Ubuntu and Windows; older versions are untested):
+## Features
+
+- Direct, connecting, separate-ticket and flight plus train or bus options, with up to three automatic stops or your own ordered stops
+- Arrive-by and depart-after rules, flexible dates, return trips, minimum stay at a stop, single-entry Schengen rule
+- Cost breakdown covering tickets, baggage, airport transfers and overnight hotel; estimates are marked and unknown prices stay unknown
+- Tour explorer that compares intermediate cities for a stopover
+- Price watches with separate budgets for direct and side routes, background rescans and Telegram commands
+- Web UI, REST API and local SQLite storage
+
+## Quick start
+
+CI uses Python 3.12 on Ubuntu and Windows; other versions are not covered by CI.
 
 ```bash
 pip install -r requirements.txt
-playwright install chromium   # needed only for live Google Flights search
+playwright install chromium   # needed for live Google Flights search
 python server_v2.py
 ```
 
-Then open http://localhost:8085. The server listens on `127.0.0.1:8085` by default. Settings are environment variables or a `.env` file; see `.env.example`.
+Open http://localhost:8085. The server listens on `127.0.0.1` by default. Settings are environment variables or a `.env` file; see `.env.example`.
 
-**Run the tests:**
+For Telegram alerts, create a bot with BotFather and enter the token and chat ID in the web UI, or set `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. For start-up at login on Windows or macOS, see [scripts/README.md](scripts/README.md).
+
+## How it works
+
+- `travel_engine/route_engine/`: resolves places to airports, spends a fixed budget of live flight searches across categories (direct, nearby airports, low-cost hubs), skips searches that calendar prices rule out, and builds chains best-first over time-stamped legs. Times are computed in UTC, and each leg keeps its IANA time zone.
+- `travel_engine/providers/`: one module per data source behind shared interfaces; Google pages are read with Playwright.
+- `server_v2.py`: threaded HTTP server for the UI (`static/`) and REST API, the background watch scanner and the Telegram bot.
+- `tests/`: unit and integration tests with stubbed providers, captured fixtures and recorded routes replayed offline.
+
+More detail (in Turkish): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Current plan and open work: [docs/ROADMAP_V3.md](docs/ROADMAP_V3.md).
+
+## Data sources
+
+| Data | Source | Access |
+| --- | --- | --- |
+| Flights | Google Flights | page reading |
+| Trains and buses | RegioJet, FlixBus, Trenitalia | undocumented endpoints |
+| Bus price hints, Turkey to Greece or Bulgaria timetables | obilet | page reading |
+| Fallback timetables | Google Maps | page reading |
+| Hotel prices (opt-in) | Google Hotels | page reading |
+| Public transport timetables (opt-in) | Transitous | open API; notify the project before enabling |
+| Exchange rates | Frankfurter (ECB), open.er-api.com | public APIs |
+| Airports | OurAirports | public-domain data included in the repository |
+
+This tool is for personal, non-commercial use, and you are responsible for complying with the terms of use of every source it contacts.
+
+## Limits
+
+- Flight prices come from reading Google Flights pages, not from an official API, and there is no second flight source: a page change or a block can leave a search empty or partial. The train and bus sources can change or block access in the same way.
+- Prices are for one adult. Baggage, transfer and hotel costs are rough estimates, and obilet timetables are not date-specific, so check before booking.
+- There is no authentication. Run it on your own computer or a trusted home network, never on the internet.
+- The buy-or-wait hint currently finds price history only when places are entered as airport codes (for example `ATH`, `PRG`).
+
+## Tests
 
 ```bash
 pip install -r requirements.txt
@@ -22,32 +66,21 @@ python -m pytest -q
 ruff check .
 ```
 
-The tests do not touch the network: providers are replaced with stubs or read captured fixtures under `tests/fixtures/`. The browser smoke test (`tests/test_browser_smoke.py`) is skipped when Chromium is not installed (`python -m playwright install chromium`); CI installs it, measures coverage and runs a separate lint job.
+The tests do not use the network. The browser smoke test needs Chromium (`python -m playwright install chromium`) and the front-end tests need Node.js; each is skipped when its tool is missing. CI runs lint and tests, with a coverage threshold on Ubuntu.
 
-**Limits:**
+## Authorship and license
 
-- Flight prices come from reading Google Flights pages, not from an official API. Several ground sources (RegioJet, FlixBus, Trenitalia, Google Maps, obilet) are undocumented endpoints or page reads. Any of them can change, break or block access.
-- Baggage, transfer and hotel costs are rough estimates and are labelled as such.
-- Single user, no authentication. Run it on your own machine; do not expose it to the internet.
-- Scope is Europe and Turkey.
-
-**How it works:**
-
-- `travel_engine/route_engine/`: the search engine. It resolves places to airports, plans a limited number of live flight searches across categories (direct, nearby airports, low-cost hubs) with a fixed budget share for each, skips a search when the route's calendar price already rules it out, and builds chains with a depth-first search over time-stamped legs. All instants are UTC; each leg keeps its IANA time zone for display and timetable reads. The algorithm is documented at the top of `travel_engine/route_engine/__init__.py`.
-- `travel_engine/providers/`: one module per data source behind a shared interface (`providers/base.py`). Google Flights runs in a pool of Playwright browsers owned by worker threads; parallel searches are reserved and ingested in queue order, so results do not depend on which search finishes first.
-- `server_v2.py`: a threaded HTTP server for the web UI (`static/`) and the REST API, plus the background watch scanner and the Telegram bot (`travel_engine/telegram_bot.py`). Watches, price history, alerts and caches live in SQLite.
-- `tests/`: unit and integration tests with stubbed providers, captured fixtures, and golden routes replayed offline through `travel_engine/replay.py`.
-
-**Authorship:** Mücahid Enes Deniz set the scope and roadmap (`docs/ROADMAP_V2.md`, `docs/ROADMAP_V3.md`) and merged the work. AI coding agents (Claude Code) wrote the code from task cards; every non-merge commit is authored or co-authored by Claude. Licence: MIT.
-
-**Note:** this is a tool for personal, non-commercial use. You are responsible for complying with the terms of use of every data source it contacts. The rest of this README is in Turkish.
+Mücahid Enes Deniz set the scope and roadmap (`docs/ROADMAP_V2.md`, `docs/ROADMAP_V3.md`) and merged the work. AI coding agents (Claude Code) wrote the code from task cards; every non-merge commit is authored or co-authored by Claude. Licence: MIT.
 
 ---
 
+<details>
+<summary><strong>Ayrıntılı kılavuz (Türkçe)</strong>: rota kuralları, Telegram komutları, ortam değişkenleri, veri saklama, REST API</summary>
+
 Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir rota ve fiyat takip aracı. Uçuş pahalıysa, uçağı yakın bir havalimanına ve oradan tren veya otobüse bağlayan zincirleri de değerlendirir (ör. **Atina ✈ Bratislava 🚆 Prag**), sonuçları gerçek toplam maliyet ve aktarma riskiyle sıralar, fiyat takiplerini yerel olarak tutar ve düşüş olduğunda Telegram'dan haber verir.
 
-- **Kapsam:** Avrupa şehirleri ve Türkiye. Çok kullanıcı, hesap sistemi ve bilet satışı yoktur; araç yalnızca arar ve resmi satış sitelerine yönlendirir.
-- **Çalışma yeri:** Kendi bilgisayarınızda, yalnızca `127.0.0.1` üzerinde.
+- **Kapsam:** Avrupa şehirleri ve Türkiye. Çok kullanıcı, hesap sistemi ve bilet satışı yoktur; araç yalnızca arar; uçuşlar için Google Flights'a, tren ve otobüs için operatör sitesine (tanımadığı operatörde web aramasına) bağlantı verir.
+- **Çalışma yeri:** Kendi bilgisayarınızda, varsayılan olarak yalnızca `127.0.0.1` üzerinde (ev ağı için isteğe bağlı LAN modu vardır).
 - **Durum ve planlar:** güncel yol haritası [docs/ROADMAP_V3.md](docs/ROADMAP_V3.md) (Aralık 2026; açık kalan işler ve sıradaki adımlar). Onun dayandığı kapsam tanımı [docs/ROADMAP_V2.md](docs/ROADMAP_V2.md) (21 Ekim 2026). [ROADMAP.md](ROADMAP.md) Ekim 2026'ya kadarki fazların geçmiş kaydıdır. Mimari ayrıntılar: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Faz 2 veri kaynağı araştırması: [docs/FAZ2_VERI_KAYNAKLARI.md](docs/FAZ2_VERI_KAYNAKLARI.md).
 
 ---
@@ -66,7 +99,7 @@ Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir r
 - **Tarih:** en fazla 7 kalkış tarihi; `flex_days` ile her tarih ±0–3 gün genişletilebilir.
 - **Minimum kalış:** ara durakta dakika cinsinden (`Selanik:480;Budapeşte:120`); gidiş-dönüşte saat cinsinden (`min_stay_hours`).
 - **Gidiş-dönüş:** `return_dates` ve dönüş için ayrı zaman ve via kuralları. Uygun gidiş-dönüş kombinasyonları ayrıca listelenir.
-- **Bagaj:** kabin bagajı (varsayılan) veya kayıtlı bagaj seçilerek maliyet hesabına dahil edilir.
+- **Bagaj:** varsayılan yalnızca küçük kişisel çantadır; kabin bagajı veya kayıtlı bagaj seçilirse maliyet hesabına eklenir.
 - **Sıralama ve rozetler:** gerçek toplam + süre × zaman değeri (varsayılan 150 ₺/saat) + gece beklemesi cezası + risk cezası. Rozetler: *Önerilen*, *En Ucuz*, *En Hızlı*, *Düşük Risk*.
 - **Gece beklemesi:** 00:00–06:00 arasında en az 3 saatlik bekleme uyarı ve tahmini otel maliyeti ile işaretlenir.
 - **Sadece gerçek veriler** (`real_data_only`): tahmini kara bacağı veya tahmini maliyet parçası içeren seçenekler çıkarılır (bkz. Kara yolu).
@@ -82,14 +115,14 @@ Avrupa içi (Türkiye dahil) seyahatler için kişisel kullanıma yönelik bir r
 
 Ara bacaklar için kaynak sırası şöyledir (ayrıntı için [ARCHITECTURE.md](docs/ARCHITECTURE.md)):
 
-1. **Fiyatlı canlı kaynaklar (RegioJet, FlixBus, Trenitalia, isteğe bağlı Transitous):** gerçek sefer saati ve, gösterildiğinde, gerçek fiyat. RegioJet belgesiz halka açık API'dir (EUR); FlixBus otobüs seferleri belgesiz arama uçlarıdır; Trenitalia İtalya'daki trenler için gerçek fiyatı verir (bkz. Veri kaynakları). Sonuçları birleştirilir.
+1. **Fiyatlı canlı kaynaklar (RegioJet, FlixBus, Trenitalia, isteğe bağlı Transitous):** gerçek sefer saati ve, gösterildiğinde, gerçek fiyat. RegioJet belgesiz halka açık API'dir (EUR); FlixBus otobüs seferleri belgesiz arama uçlarıdır; Trenitalia İtalya'daki trenler için gerçek fiyatı verir (bkz. Veri kaynakları). Sonuçları birleştirilir. Türkiye ile Yunanistan veya Bulgaristan arasında obilet rota sayfasındaki genel sefer saatleri de bu adımda okunur; bunlar tarihe özgü değildir ve **tahmini** olarak etiketlenir.
 2. **Google Haritalar (yedek):** yalnızca yukarıdaki kaynakların hiçbiri o çift ve tarih için sonuç vermezse sorgulanır. Gerçek sefer saati verir; fiyat yalnızca Maps bir fiyat gösterirse gelir, aksi halde fiyat bilinmiyor (`price_try` boş) olarak kalır. Bir aramada en fazla `TRAVELPLAN_MAPS_BUDGET` (varsayılan 4) sayfa yüklemesi yapılır; sınır dolunca atlanan bağlantılar için sonuç sayfasında uyarı çıkar.
 3. **Statik tablo:** 21 tren/otobüs koridorunun tipik saat ve fiyatları. Bu veri **tahmini** olarak etiketlenir.
 4. **Mesafe tahmini:** yol mesafesi 700 km'yi (rota motorunun kara bacaklarında 800 km'yi) geçmeyen ve yukarıdakilerin hiçbirinin bilmediği çiftler için. 06:00–20:00 arasında 2 saatte bir kalkış varsayar. **Tahmini** olarak etiketlenir.
 
-"Sadece gerçek veriler" seçildiğinde 3 ve 4. adımlar hiç çalıştırılmaz; yalnızca 1 ve 2. adımların sonuçları kullanılır.
+"Sadece gerçek veriler" seçildiğinde 3 ve 4. adımlar hiç çalıştırılmaz; yalnızca 1 ve 2. adımların sonuçları kullanılır (obilet sefer saatleri de tahmini sayıldığı için elenir).
 
-> **Otobüs fiyat ipucu (obilet):** obilet yalnızca "ından başlayan" fiyatı verir; bu bir ipucudur, bağlantının fiyatı değildir ve `price_try` boş kalır (`price_from_try` alanında görünür). Yalnızca fiyatı bilinmeyen otobüs bacaklarına eklenir.
+> **Otobüs fiyat ipucu (obilet):** obilet'ten alınan "ından başlayan" fiyat bir ipucudur, bağlantının fiyatı değildir ve `price_try` boş kalır (`price_from_try` alanında görünür). Yalnızca fiyatı bilinmeyen otobüs bacaklarına eklenir.
 
 > **FlixBus notu:** FlixBus sunucuda bağlıdır: `server_v2.py` `RailBusProvider`'a `bus_provider=FlixBusProvider()` verir ve daemon aynı kaynak örneğini kullanır. Otobüs bacakları `source="flixbus"` ile gelir; fiyatı tahmin değilse `price_is_estimated=false` olur. Her seçenek bacağında `source` ve `price_is_estimated` alanları bulunur; arayüz ve Telegram kaynak etiketini (RegioJet, FlixBus, tahmin) gösterir. "Tahmini tarife" uyarısı bacağın `is_estimated` alanından gelir; `price_is_estimated` ayrıca gösterilmez.
 
@@ -101,7 +134,7 @@ Ara bacaklar için kaynak sırası şöyledir (ayrıntı için [ARCHITECTURE.md]
 ### Esnek tarih, gidiş-dönüş ve "al / bekle" önerisi
 
 - **Esnek tarih:** her tarih için en ucuz gün ve kazanç gösterilir.
-- **Al / bekle:** geçmiş aramalardan (aynı rota ve tarih için en az 3 gözlem) sezgisel bir öneri üretir: *al*, *bekle* veya *belirsiz*. Bu bir tahmin değildir; sonuçta nedeni yazılır.
+- **Al / bekle:** geçmiş aramalardan (aynı rota ve tarih için en az 3 gözlem) sezgisel bir öneri üretir: *al*, *bekle* veya *belirsiz*. Bu bir tahmin değildir; sonuçta nedeni yazılır. Geçmiş kayıtlar havalimanı koduyla tutulduğu için öneri şimdilik yalnızca yerler kodla (ör. `ATH`, `PRG`) yazıldığında veri bulur.
 
 ### Takipler ve arka plan taraması
 
@@ -124,7 +157,7 @@ Telegram komutları yalnızca `telegram_chat_id` olarak kayıtlı sohbetten kabu
 /gezi Atina Prag 27.10 bütçe 40               uçuş araması bütçesi (en fazla 60)
 /gezi Atina Prag 27.10 esnek 2                tarihler ±2 gün taransın
 /gezi Atina Prag 27.10 dönüş 30.10            gidiş-dönüş
-/gezi ... bagajsız | valiz                    yalnız kabin bagajı | kayıtlı bagaj
+/gezi ... bagajsız | valiz                    yalnız küçük çanta (varsayılan) | kayıtlı bagaj
 /tur Atina Prag 25.10 en geç 28.10 12:00      ara duraklı tur keşfi
 /takip 9500 6500                              son aramaya göre: direkt 9.500 ₺, yan yol 6.500 ₺
 /takip 9500                                   yalnızca direkt bütçe
@@ -139,7 +172,7 @@ Tarih biçimleri: `28.10`, `28.10.2026`, `2026-10-28`, `yarın`, `bugün`. Yıl 
 - `/ara` ve `/gezi` rota motorunu kullanır. `/ara`, `/gezi`'nin varsayılanlarıyla tek tarihte arar; yanıtta en ucuz direkt uçuş ve yan rota önerileri ayrı bölümlerdedir.
 - `/takip`, o sohbetteki son `/ara` veya `/gezi` sorgusunu saklar. Bu bilgi bellekte tutulur; sunucu yeniden başlarsa kaybolur.
 
-**Kurulum:** Telegram'da `@BotFather` ile bot oluşturun, botunuza `/start` yazın, chat ID'nizi (ör. `@userinfobot`) öğrenin. Ardından arayüzdeki **Telegram** düğmesinden token ve chat ID'yi girip *Test Bildirimi Gönder* ile deneyin. Alternatif olarak `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` ortam değişkenlerini kullanabilirsiniz; `config.json` içinde bu alanlar varsa onlar öncelikli olur.
+**Kurulum:** Telegram'da `@BotFather` ile bot oluşturun, botunuza `/start` yazın, chat ID'nizi (ör. `@userinfobot`) öğrenin. Ardından arayüzdeki **Telegram** düğmesinden token ve chat ID'yi girip *Test Bildirimi Gönder* ile deneyin. Alternatif olarak `TELEGRAM_BOT_TOKEN` ve `TELEGRAM_CHAT_ID` ortam değişkenlerini kullanabilirsiniz; `config.json` içinde bu alanlar varsa (boş olsalar bile) onlar öncelikli olur.
 
 ### Sağlık göstergesi
 
@@ -153,7 +186,7 @@ Tarih biçimleri: `28.10`, `28.10.2026`, `2026-10-28`, `yarın`, `bugün`. Yıl 
 
 ## Hızlı başlangıç
 
-Gereksinimler: Python (CI'da 3.12 ile test edilir; daha eski sürümler denenmedi), Windows veya Linux, güncel bir tarayıcı.
+Gereksinimler: Python (CI'da 3.12 ile test edilir; diğer sürümler CI'da denenmez), Windows, macOS veya Linux, güncel bir tarayıcı.
 
 ```bash
 pip install -r requirements.txt
@@ -178,7 +211,7 @@ Tarayıcıda **http://localhost:8085** adresini açın. Sunucu varsayılan olara
 | `TRAVELPLAN_DB` | repo kökü `travelplan.db` | Ana SQLite veritabanı yolu. |
 | `TRAVELPLAN_SEARCH_LOG` | repo kökü `search_log.db` | Arama kaydı veritabanı yolu. |
 | `TRAVELPLAN_GROUND_CACHE` | repo kökü `ground_cache.db` | Kara yolu (tren ve otobüs) gün bazlı önbellek dosyası. `off` önbelleği kapatır. |
-| `TRAVELPLAN_GROUND_CACHE_TTL_SECS` | `21600` (6 saat) | Dolu bir kara yolu yanıtının geçerlilik süresi. Boş yanıtlar her zaman 1 saat geçerlidir; hata yanıtları hiç saklanmaz. |
+| `TRAVELPLAN_GROUND_CACHE_TTL_SECS` | `21600` (6 saat) | Dolu bir kara yolu yanıtının geçerlilik süresi. Boş yanıtlar her zaman 1 saat geçerlidir; hata yanıtları saklanmaz (obilet sefer sayfası hariç: okunamazsa 1 saat boş sayılır). |
 | `TRAVELPLAN_GROUND_CACHE_MAX_ROWS` | `5000` | Kara yolu önbelleğinde en fazla satır; süresi dolanlar ve en eskiler silinir. |
 | `TRAVELPLAN_FLIGHT_CACHE` | repo kökü `flight_cache.db` | Google Flights ayrıştırılmış sonuçları ve takvim fiyatları (L2) önbellek dosyası. `off` önbelleği kapatır. |
 | `TRAVELPLAN_FLIGHT_CACHE_TTL_SECS` | `2700` (45 dk) | Dolu uçuş yanıtı ("ok") geçerlilik süresi. Boş ("no_flights") yanıtlar 10 dk geçerlidir; hata durumları saklanmaz. |
@@ -205,6 +238,7 @@ Tarayıcıda **http://localhost:8085** adresini açın. Sunucu varsayılan olara
 | `TRAVELPLAN_PREFETCH_WINDOW` | `03:00-05:00` | Gece ön taramasının yerel saat aralığı. |
 | `TRAVELPLAN_GOOGLE_HOURLY_LIMIT` | `60` | Süreç genelinde saatlik Google isteği sınırı. |
 | `TRAVELPLAN_GOOGLE_DAILY_LIMIT` | `300` | Süreç genelinde günlük Google isteği sınırı. |
+| `TRAVELPLAN_GOOGLE_MIN_INTERVAL` | `5` | İki Google Flights sayfa yüklemesi arasındaki en kısa bekleme (saniye). |
 | `TRAVELPLAN_DEFER_QUEUE` | boş (kapalı) | `1`, `true` veya `yes` (büyük/küçük harf fark etmez) ise rota motorunda ertelemeli uçuş sorgusu kuyruğu açılır; başka her değer kapalıdır. Her aramada okunur; `RouteEngine(defer_queue=...)` verilirse onun değeri geçerlidir. Deneysel: varsayılanı açmak kasetlerin canlı yeniden kaydını bekliyor. Ayrıntı: `docs/ARCHITECTURE.md` §4.2 "Ertelemeli kuyruk" ve `docs/OPTIMIZASYON_YOL_HARITASI.md` O-9. |
 | `TRAVELPLAN_RECORD_DIR` / `TRAVELPLAN_REPLAY_DIR` | boş | Kaynak çağrılarını bu dizine JSON olarak kaydeder / ağa çıkmadan bu dizinden tekrar oynatır (`travel_engine/replay.py`). |
 | `TRAVELPLAN_ENV_FILE` | repo kökü `.env` | Okunacak `.env` dosyasının yolu (kabukta veya servis tanımında ayarlanır). |
@@ -235,7 +269,7 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 - **FlixBus:** belgesiz uç noktalar (şehir çözümleme ve sefer arama). Yalnızca arama yapar, rezervasyon yapmaz. Sunucuya bağlıdır (bkz. yukarıdaki not).
 - **Google Haritalar (tren ve otobüs saatleri, yedek):** Maps'in yol tarifi sayfası tarayıcıda açılıp okunur (kazıma; resmi API değildir). Yalnızca diğer fiyatlı kaynaklar sonuç vermediğinde çalışır. Sınırlar: iki sayfa yüklemesi arasında en az 8 saniye, tarayıcı havuzu paylaşılır, sonuçlar 30 dakika önbelleklenir, bir arama en fazla `TRAVELPLAN_MAPS_BUDGET` sayfa yükler. Maps bir engel sayfası döndürürse 30 dakika boyunca yeni sayfa açılmaz. Fiyat yalnızca Maps gösterdiğinde gelir; tahmin üretilmez.
 - **Google Hotels (gece beklemesi için gerçek otel fiyatı, isteğe bağlı):** Playwright ile Google Hotels üzerinden 1 yetişkin, 1 gece için şehir bazında en ucuz otel fiyatı okunur (kazıma; resmi API değildir). Yalnızca `TRAVELPLAN_HOTELS=1` iken çalışır. Sınırlar: iki sayfa yüklemesi arasında en az 8 saniye, tarayıcı havuzu paylaşılır, sonuçlar 24 saat önbelleklenir (bellek + SQLite), bir arama en fazla `TRAVELPLAN_HOTELS_BUDGET` (varsayılan 2) sayfa yükler. Engel/captcha (`/sorry/`) durumunda 30 dakika soğuma başlar. Bulunamazsa mevcut tahmin kullanılır.
-- **obilet (otobüs, yalnızca "ından başlayan" fiyatlar):** obilet.com rota sayfasındaki operatör bazında en düşük fiyat okunur (`otobus-bileti/<kalkış>-<varış>`). Bilet satılmaz; fiyat ipucu olarak gösterilir. Sayfa isteği en az saniyede bir, rota başına 24 saat önbellek.
+- **obilet (otobüs):** obilet.com rota sayfası okunur (`otobus-bileti/<kalkış>-<varış>`): operatör bazında "ından başlayan" fiyat (ipucu olarak gösterilir) ve, Türkiye ile Yunanistan/Bulgaristan arasında, sayfadaki genel sefer saatleri (tarihe özgü değildir, tahmini sayılır). Bilet satılmaz. Sayfa isteği en az saniyede bir, rota başına 24 saat önbellek.
 - **Trenitalia (İtalya trenleri):** lefrecce.it'in belgesiz çözümleme ve çözüm uçları. Yalnızca arama yapılır; gerçek sefer saati ve, servis gösterdiğinde, gerçek EUR fiyatı alınır. Bir engelleme (HTTP 403/429) 15 dakika bekleme başlatır.
 - **Transitous (tren ve otobüs, isteğe bağlı):** topluluk tarafından işletilen açık taşıma yönlendiricisi (`api.transitous.org`). Varsayılan olarak kapalıdır; yalnızca `TRAVELPLAN_TRANSITOUS=1` ile açılır. Açmadan önce Transitous ekibine bildirilmesi gerekir: kullanım politikası gereği uygulama kendini User-Agent ile tanıtır, en fazla saniyede bir istek atar ve sonuçları 30 dakika önbellekler. Ticari olmayan kişisel kullanım içindir. Gerçek sefer saatleri verir; fiyat vermez ("fiyat yok"). Proje MIT lisanslıdır (`LICENSE`).
 - **OurAirports (havalimanları):** kamu malıdır (public domain). `travel_engine/data/airports.csv` bu veriden süzülmüştür.
@@ -255,8 +289,8 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 - İstek gövdesi en fazla 1 MB'dır.
 - Telegram komutlarını yalnızca sahip sohbeti işler.
 - **Telegram token'ı `config.json` içinde düz metin olarak saklanır.** `config.json`, veritabanları ve `logs/` `.gitignore` içindedir; yine de bu dosyaları paylaşmayın.
-- Dışarıya giden istekler: Google Flights, Google Haritalar (yol tarifi sayfası, yedek kaynak), RegioJet, FlixBus (belgesiz arama uçları), Trenitalia (lefrecce.it), obilet.com (rota sayfası, yalnızca fiyat ipucu), ECB/Frankfurter ve open.er-api.com, Telegram API, unpkg (harita), yalnızca `TRAVELPLAN_HOTELS=1` iken Google Hotels ve yalnızca `TRAVELPLAN_TRANSITOUS=1` iken Transitous (`api.transitous.org`).
-- Uygulama bilet satın almaz, ödeme bilgisi istemez ve kimlik bilgisi tutmaz.
+- Dışarıya giden istekler: Google Flights, Google Haritalar (yol tarifi sayfası, yedek kaynak), RegioJet, FlixBus (belgesiz arama uçları), Trenitalia (lefrecce.it), obilet.com (rota sayfası: fiyat ipucu ve genel sefer saatleri), ECB/Frankfurter ve open.er-api.com, Telegram API, unpkg (harita kütüphanesi), OpenStreetMap (harita karoları), jsDelivr (grafik kütüphanesi), Google Fonts, yalnızca `TRAVELPLAN_HOTELS=1` iken Google Hotels ve yalnızca `TRAVELPLAN_TRANSITOUS=1` iken Transitous (`api.transitous.org`).
+- Uygulama bilet satın almaz, ödeme bilgisi istemez ve seyahat sitelerine ait hesap bilgisi tutmaz (sakladığı tek gizli değer Telegram token'ıdır).
 
 ---
 
@@ -277,11 +311,11 @@ Bu araç kişisel kullanım için tasarlanmıştır. Aşağıdaki kaynakların �
 
 ## Kaynak kullanımı
 
-- Google Flights için tek bir paylaşımlı Chromium çalışır. Aramalar arasında en az 2 saniye bekleme vardır. Görsel, font ve izleme istekleri engellenir.
+- Google Flights için tek bir paylaşımlı Chromium çalışır. Aramalar arasında en az 5 saniye bekleme vardır (`TRAVELPLAN_GOOGLE_MIN_INTERVAL`). Görsel, font ve izleme istekleri engellenir.
 - Tarayıcı 300 saniye boşta kalınca kapanır ve her 50 aramada bir yeniden başlatılır.
 - Canlı uçuş sonuçları bellekte (L1) 10 dakika önbelleklenir; boş sonuçlar bellekte tutulmaz. Diskteki önbellekte (L2, `flight_cache.db`) dolu yanıtlar 45 dakika, boş ("no_flights") yanıtlar 10 dakika geçerlidir.
 - Eşzamanlı arama sayfası üst sınırı `TRAVELPLAN_MAX_BROWSERS` ile belirlenir (varsayılan 1).
-- Kara yolu kaynakları (RegioJet, FlixBus, Trenitalia, Transitous) bir çift ve tarih için aynı anda sorgulanır; her kaynak gün boyunca istenir (Trenitalia ve Transitous sayfa sayfa), kalkış saati filtresi sonradan yerelde uygulanır. Google Haritalar yalnızca yedek kaynaktır ve kendi başlangıç saatine göre ayrı önbelleklenir; sayfa yükleme bütçesi değişmedi. Yanıtlar bellekte ve `ground_cache.db` içinde önbelleklenir: aynı çift ve gün için sonraki aramalar, başka bir süreçte bile, kaynağa istek atmaz. Bu süreçte bir kaynağın sonucu alınamazsa (hata, engel) o yanıt saklanmaz.
+- Kara yolu kaynakları (RegioJet, FlixBus, Trenitalia, Transitous) bir çift ve tarih için aynı anda sorgulanır; her kaynak gün boyunca istenir (Trenitalia ve Transitous sayfa sayfa), kalkış saati filtresi sonradan yerelde uygulanır. Google Haritalar yalnızca yedek kaynaktır ve kendi başlangıç saatine göre ayrı önbelleklenir; sayfa yükleme bütçesi değişmedi. Yanıtlar bellekte ve `ground_cache.db` içinde önbelleklenir: aynı çift ve gün için sonraki aramalar, başka bir süreçte bile, kaynağa istek atmaz. Bu süreçte bir kaynağın sonucu alınamazsa (hata, engel) o yanıt saklanmaz (obilet sefer sayfası hariç).
 - Google Haritalar sayfa yüklemeleri de aynı tarayıcı havuzunu ve sınırı kullanır; bir aramada en fazla `TRAVELPLAN_MAPS_BUDGET` yükleme yapılır (varsayılan 4), iki yükleme arası en az 8 saniye.
 - Bellek kullanımı `GET /api/health` içinde (`process_rss_mb`) görünür (Windows'ta `GetProcessMemoryInfo`, macOS ve Linux'ta `ps` ile ölçülür).
 
@@ -298,7 +332,7 @@ python -m pytest -q --cov=travel_engine --cov=server_v2   # kapsam (CI ubuntu i�
 - Resmi test komutu `pytest`'tir. CI (`.github/workflows/tests.yml`) her PR'da (yığın PR'lar dahil) ve `main`'e push'ta çalışır: ayrı bir `lint` işi (`ruff check .`), Ubuntu ve Windows üzerinde Python 3.12 ile testler. Ubuntu işi Chromium kurar, kapsamı ölçer (eşik `--cov-fail-under=88`, özet iş çıktısında, `coverage.xml` artifact olarak) ve tarayıcılı duman testinin atlanmasına izin vermez. Ayrıntı: `docs/ARCHITECTURE.md` §14.
 - **Tarayıcılı duman testi:** `tests/test_browser_smoke.py` gerçek sunucuyu kayıtlı sağlayıcı verisiyle açar ve arayüzde headless Chromium ile bir Gezi Planı araması yapar (konsol hatası olmamalı, sonuç kartları ve fiyat görünmeli). Chromium yoksa atlanır (`python -m playwright install chromium` ile kurulur); `TRAVELPLAN_REQUIRE_BROWSER=1` atlamayı hataya çevirir, `PLAYWRIGHT_CHROMIUM_EXECUTABLE` belirli bir Chromium ikilisini gösterir.
 - **Kayıtlı rota testleri:** `tests/golden/` altında dört senaryonun (Atina–Prag, İstanbul–Prag, Prag–İstanbul Selanik üzerinden, Londra–Viyana) kayıtlı canlı yanıtları vardır. `tests/test_golden_routes.py` bunları ağa çıkmadan tekrar oynatır ve 20 aramalık bütçeyle bulunan ilk üç seçenekten birinin, 40 aramalık bütçenin en iyisine %2 yakın olup olmadığını ölçer; sonuç `tests/golden/baseline.json` puanının altına düşerse test başarısız olur. Kayıtlar `scripts/golden_record.py` ile alınır. `scripts/bench_engine.py` motorun çevrimdışı hız ölçümüdür.
-- **Son çalıştırma (6 Aralık 2026, Windows, Chromium kurulu):** `python -m pytest -q`: 2772 geçti (+2996 alt test), 0 başarısız, yaklaşık 50–65 sn. `python -m unittest discover tests`: 2325 test, 0 başarısız. Chromium kurulu değilse tarayıcılı duman testleri, Node.js kurulu değilse ön yüz testleri, Windows dışında PowerShell testleri atlanır.
+- Chromium kurulu değilse tarayıcılı duman testi, Node.js kurulu değilse ön yüz testleri, Windows dışında PowerShell testleri atlanır.
 - Testler ağa çıkmaz: Google Flights, RegioJet, FlixBus ve kur çağrıları sahte (stub) yanıtlarla değiştirilir.
 - `tests/conftest.py` testleri geçici bir veri dizinine yönlendirir ve her test kendi veritabanı dosyasını kullanır. Gerçek `travelplan.db` testlerle değişmez.
 - `python -m unittest discover tests` de çalışır ve gerçek veriye dokunmaz. `conftest.py` bu komutta yüklenmediği için koruma `travel_engine/storage.py` içinde yapılır: test çalıştırması (giriş noktası `unittest` veya `pytest`) algılanırsa ve `TRAVELPLAN_DB` ayarlı değilse veritabanı süreç başına geçici bir dizinde olur, arama günlüğü de geçici olur ve eski JSON göçü kapanır. `TRAVELPLAN_DB` açıkça verilirse bu koruma kapalıdır. Korumayı `tests/test_unittest_isolation.py` test eder.
@@ -311,12 +345,12 @@ python -m pytest -q --cov=travel_engine --cov=server_v2   # kapsam (CI ubuntu i�
 - **Kara yolu verisi her yerde gerçek değil:** canlı kaynaklar (RegioJet, FlixBus, Trenitalia, isteğe bağlı Transitous, yedek olarak Google Haritalar) bir çifti bilmezse saat ve fiyat statik tablodan veya mesafeden gelir ve tahmini olarak etiketlenir. Gecikme bilgisi yoktur.
 - **Google Haritalar kırılgandır ve engellenebilir.** Sayfa yapısı değişirse ya da engel sayfası gelirse yedek sonuç alınamaz; sağlık göstergesinde `google_maps` olarak görünür.
 - **FlixBus belgesiz uçtur.** Sunucuda bağlıdır, ama arama uçları belgesizdir ve değişebilir. Sonuç yoksa RegioJet, statik tablo veya mesafe tahmini kullanılır.
-- **Transitous isteğe bağlıdır ve varsayılan olarak kapalıdır** (kullanım koşulları gereği Transitous ekibine bildirim sonrası açılmalı). Açıkken istasyon çapası yalnızca `HUB_STATIONS` listesindeki şehirlerde kullanılır; diğer yerlerde şehir merkezinden aranır ve merkez istasyondan uzaksa sonuç boş dönebilir.
+- **Transitous isteğe bağlıdır ve varsayılan olarak kapalıdır** (kullanım koşulları gereği Transitous ekibine bildirim sonrası açılmalı). Açıkken arama istasyonu `HUB_STATIONS` listesinden, listede yoksa durak aramasıyla seçilir; uygun istasyon bulunamazsa şehir merkezinden aranır ve sonuç boş dönebilir.
 - **Ryanair ve Wizz doğrudan entegre değildir.** Bilinçli bir karardır: uçuşlar Google Flights üzerinden gelir.
-- **Takvim fiyatlarıyla ön eleme** rota motorunda yoktur; her tarih ve çift arama bütçesinden sayılır.
+- **Takvim fiyatıyla ön eleme** yalnızca fiyata bakar; atlanan bir bağlantı en hızlı seçenek olabilirdi.
 - **Maksimum seyahat süresi** rota motorunda yoktur; Çok Modlu panelindeki "Maks. Süre" filtresi yalnızca tarayıcıda uygulanır.
 - **Gezi kartlarında "+N gün" rozeti yoktur:** varış tarihi-saati açık yazılır, ancak ayrı rozet yalnızca eski çok modlu kartlarda vardır.
-- **Otel, bagaj, transfer ve kur dışındaki maliyetler kabadır.** Havalimanı ⇄ şehir transferi, havayolunun bagaj politikası ve otel fiyatları tahminidir.
+- **Bilet dışındaki maliyetler kabadır.** Havalimanı ⇄ şehir transferi, havayolunun bagaj politikası ve otel fiyatları tahminidir (otelde `TRAVELPLAN_HOTELS=1` gerçek fiyat arar).
 - **Al/bekle önerisi sezgiseldir.** Az veri varsa "belirsiz" döner; kesin bir tahmin değildir.
 - **Şehir merkezleri sınırlı doğrulanmıştır:** yalnızca 10 büyük şehir referansa karşı test edilir; diğer merkezler doğrulanmadı.
 - **Tek kullanıcı:** kimlik doğrulama yoktur ve olmayacaktır (kapsam dışı).
@@ -378,6 +412,9 @@ ROADMAP.md                    Ekim 2026'ya kadarki fazlar (geçmiş kayıt)
 docs/ROADMAP_V3.md            Güncel yol haritası, açık işler
 docs/ROADMAP_V2.md            Kapsam tanımı (21 Ekim 2026)
 docs/FAZ2_VERI_KAYNAKLARI.md  Faz 2 veri kaynağı araştırması
+docs/FAZ2_YOL_HARITASI.md     Faz 2 iş paketleri
+docs/OPTIMIZASYON_YOL_HARITASI.md  Optimizasyon denetimi ve iş paketleri
+docs/MOTIS_KURULUM.md         Kendi MOTIS sunucusu denemesi
 docs/ARCHITECTURE.md          Mimari ve akışlar
 docs/examples/plan.md         Kabul örneği: eski seyahat planı (Gidiş 2 senaryosu)
 scripts/                      Windows ve macOS başlatma, otomatik başlatma; golden_record.py, bench_engine.py
@@ -408,6 +445,9 @@ travel_engine/
   providers/google_maps_transit_provider.py  Google Haritalar (yedek, sayfa yüklemesi budanmış)
   providers/google_hotels_provider.py        Google Hotels (gece beklemesi için gerçek otel fiyatı)
   providers/obilet_fares.py              obilet otobüs fiyat ipuçları
+  providers/obilet_schedule.py           obilet genel sefer saatleri (Türkiye ile Yunanistan/Bulgaristan)
   providers/rail_bus_provider.py         Kara yolu birleştirme, statik tablo, tahmin
 tests/                        pytest testleri ve fixture'lar
 ```
+
+</details>
